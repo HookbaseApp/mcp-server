@@ -6,6 +6,25 @@ import { z } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 import { getConfig } from '../lib/config.js';
 
+/**
+ * The paths whose values GET /events/:id returns masked ('j***@acme.test', '****4242'): the source's
+ * mask_fields, stored as a JSON array in a string. Empty when nothing is masked or it won't parse.
+ */
+export function maskedPaths(raw: unknown): string[] {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(value) ? value.filter((p): p is string => typeof p === 'string') : [];
+}
+
+const MASKED_NOTE =
+  'Payload values at maskedPaths (the source\'s mask fields) are placeholders such as j***@acme.test, not the real data.';
+
 export const eventTools = [
   {
     name: 'hookbase_list_events',
@@ -98,7 +117,8 @@ export const eventTools = [
   },
   {
     name: 'hookbase_get_event',
-    description: 'Get detailed information about a specific event, including the full payload and all delivery attempts. recovery is {method, recoveredAt} when connected-source recovery got the event here after the provider failed to deliver it (method self_ingest for Stripe, redelivery for GitHub, replay for Paddle), else null.',
+    description: 'Get detailed information about a specific event, including the full payload and all delivery attempts. recovery is {method, recoveredAt} when connected-source recovery got the event here after the provider failed to deliver it (method self_ingest for Stripe, redelivery for GitHub, replay for Paddle), else null. ' +
+      `${MASKED_NOTE} Don't send them back as real values in hookbase_replay_with_edit's modified_payload.`,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /events/:id'],
     inputSchema: z.object({
@@ -126,6 +146,7 @@ export const eventTools = [
           receivedAt: e.receivedAt,
           // Null also on API versions without connected sources.
           recovery: e.recovery ? { method: e.recovery.method, recoveredAt: e.recovery.recoveredAt } : null,
+          maskedPaths: maskedPaths(e.maskFields),
           deliveries: deliveries?.map(d => ({
             id: d.id,
             destinationName: d.destinationName,
@@ -142,7 +163,9 @@ export const eventTools = [
   },
   {
     name: 'hookbase_get_event_debug',
-    description: 'Generate a cURL command that reproduces how an event originally arrived, for debugging. This is read-only — it makes no outbound calls itself. Running the generated command re-ingests the payload as a brand-new event; it does not replay or retry the original delivery (use hookbase_replay_delivery for that).',
+    description: 'Generate a cURL command that reproduces how an event originally arrived, for debugging. This is read-only — it makes no outbound calls itself. Running the generated command re-ingests the payload as a brand-new event; it does not replay or retry the original delivery (use hookbase_replay_delivery for that). ' +
+      'The payload is the one hookbase_get_event returns, so values at maskedPaths are placeholders, not the real data: ' +
+      'replace them before running the command.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /events/:id', 'GET /sources/:id'],
     inputSchema: z.object({
@@ -158,7 +181,7 @@ export const eventTools = [
       // the stale snake_case type — reading e.source_id gave `undefined`, which made this
       // tool fetch source "undefined" and 500.
       const data = result.data as {
-        event?: { id?: string; sourceId?: string; sourceName?: string; headers?: Record<string, string> | string };
+        event?: { id?: string; sourceId?: string; sourceName?: string; headers?: Record<string, string> | string; maskFields?: unknown };
         payload?: unknown;
       } | undefined;
       const e = data?.event;
@@ -222,11 +245,14 @@ export const eventTools = [
         }
       }
 
+      const masked = maskedPaths(e.maskFields);
       return {
         eventId: e.id,
         sourceName: e.sourceName,
         curl: curlCmd,
-        note: 'Running this command re-ingests the payload as a new event; it does not replay or retry the original delivery.',
+        maskedPaths: masked,
+        note: 'Running this command re-ingests the payload as a new event; it does not replay or retry the original delivery.' +
+          (masked.length > 0 ? ` The values at maskedPaths are placeholders, not the real data: replace them before running it.` : ''),
       };
     },
   },

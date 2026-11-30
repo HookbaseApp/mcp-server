@@ -158,7 +158,10 @@ export const deliveryTools = [
     routes: ['POST /deliveries/:id/replay'],
     inputSchema: z.object({
       delivery_id: z.string().describe('The ID of the original failed delivery to replay'),
-      modified_payload: z.unknown().optional().describe('Edited payload to use instead of the original event payload'),
+      modified_payload: z.unknown().optional().describe(
+        'Edited payload to use instead of the original event payload. A payload from hookbase_get_event has ' +
+        'placeholders at its maskedPaths: put real values there, or leave this out to replay the stored original.',
+      ),
       destination_override: z.string().optional().describe(
         'Destination id or slug to send the replay to instead of the route\'s normal destination. Must belong to the same organization.',
       ),

@@ -739,6 +739,9 @@ export interface Event {
   // Detail only: set when connected-source recovery got the event here after the provider failed
   // to deliver it. Absent on API versions before connected sources.
   recovery?: EventRecovery | null;
+  // Detail only: the source's mask_fields as stored, a JSON array of paths ('$.customer.email')
+  // in a string. The payload GET /events/:id returns holds placeholders at those paths.
+  maskFields?: string | string[] | null;
 }
 
 export interface EventRecovery {
