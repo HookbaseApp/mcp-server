@@ -44,7 +44,7 @@ export const operationalWebhookTools = [
   {
     name: 'hookbase_create_operational_webhook',
     description: 'Create an operational webhook for an application. Returns a whsec_-prefixed signing secret shown only once — save it immediately.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /applications/:appId/operational-webhooks'],
     inputSchema: z.object({
       application_id: z.string().describe('The webhook application ID'),
@@ -91,7 +91,7 @@ export const operationalWebhookTools = [
   {
     name: 'hookbase_update_operational_webhook',
     description: 'Update an operational webhook\'s URL, description, subscribed event flags, or enabled state. Pass only the fields you want to change.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /applications/:appId/operational-webhooks/:id'],
     inputSchema: z.object({
       application_id: z.string().describe('The webhook application ID'),

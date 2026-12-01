@@ -123,7 +123,7 @@ export const destinationTools = [
   {
     name: 'hookbase_create_destination',
     description: 'Create a new webhook destination that webhooks can be forwarded to. Types: "http" (the default) sends an HTTP request; queues and event buses (sqs, eventbridge, servicebus, pubsub, oci_queue) publish a message; storage sinks (s3, r2, gcs, azure_blob) batch events before writing them out; "bridge" publishes the payload as a Hookbase outbound event to your webhook endpoints subscribed to its event type. A destination alone receives nothing — use hookbase_create_route afterward to connect a source to it before any webhooks are actually delivered here. For type "http", url is required; for every other type, config is required and its shape depends on type. A bridge takes no url, headers, auth or static IP, and creating or changing one (or routing into one) needs the events:send permission. An http destination signs every delivery: the reply carries its signingSecret, shown only here, so save it — receivers verify each delivery\'s webhook-signature header with it (hookbase_reveal_destination_secret can read it later). Every other type returns signingSecret null. Use hookbase_test_destination after creating an http or bridge destination to check it before wiring up a route.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /destinations'],
     inputSchema: z.object({
       name: z.string().describe('Display name for the destination'),
@@ -209,7 +209,7 @@ export const destinationTools = [
   {
     name: 'hookbase_update_destination',
     description: 'Update an existing destination\'s configuration — connection details, auth, throttle limits, or type-specific config. A destination\'s type cannot be changed. Only the fields you provide are changed; omitted fields keep their current value, except config, which replaces the stored config whole (to keep a queue or storage secret, send back the masked "••••" value get_destination returned and the stored one is kept). Any change to a bridge destination needs the events:send permission. Changes take effect on the next delivery attempt through this destination, including deliveries already queued or retrying. Set is_active=false to pause all deliveries through this destination without deleting it or the routes pointing at it. To change the signing secret use hookbase_rotate_destination_secret. Returns only a confirmation — call hookbase_get_destination to read the result.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /destinations/:id'],
     inputSchema: z.object({
       destination_id: z.string().describe('The ID of the destination to update'),

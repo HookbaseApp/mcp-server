@@ -133,7 +133,7 @@ export const applicationTools = [
   {
     name: 'hookbase_update_application',
     description: 'Update a webhook application configuration.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /webhook-applications/:id'],
     inputSchema: z.object({
       application_id: z.string().describe('The ID of the application to update'),
@@ -312,7 +312,7 @@ export const endpointTools = [
   {
     name: 'hookbase_create_endpoint',
     description: 'Create a new webhook endpoint. The signing secret is only returned once on creation - save it securely.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /webhook-endpoints'],
     inputSchema: z.object({
       application_id: z.string().describe('The application ID this endpoint belongs to'),
@@ -373,7 +373,7 @@ export const endpointTools = [
   {
     name: 'hookbase_update_endpoint',
     description: 'Update a webhook endpoint configuration.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /webhook-endpoints/:id'],
     inputSchema: z.object({
       endpoint_id: z.string().describe('The ID of the endpoint to update'),
@@ -475,7 +475,7 @@ export const endpointTools = [
   {
     name: 'hookbase_reset_endpoint_circuit',
     description: 'Reset the circuit breaker for an endpoint. Forces it closed and zeroes the failure count immediately, without verifying the endpoint is actually healthy - only use after confirming the underlying issue is fixed.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['POST /webhook-endpoints/:id/reset-circuit'],
     inputSchema: z.object({
       endpoint_id: z.string().describe('The ID of the endpoint'),
@@ -587,7 +587,7 @@ export const subscriptionTools = [
   {
     name: 'hookbase_create_subscription',
     description: 'Create a subscription to connect an endpoint to an event type. The endpoint will receive events of this type. Use label_filters to only receive events with matching labels.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /webhook-subscriptions'],
     inputSchema: z.object({
       endpoint_id: z.string().describe('The endpoint ID to subscribe'),
@@ -635,7 +635,7 @@ export const subscriptionTools = [
   {
     name: 'hookbase_update_subscription',
     description: 'Update a webhook subscription.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /webhook-subscriptions/:id'],
     inputSchema: z.object({
       subscription_id: z.string().describe('The ID of the subscription to update'),

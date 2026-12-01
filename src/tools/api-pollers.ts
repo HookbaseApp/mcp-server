@@ -39,7 +39,7 @@ export const apiPollerTools = [
   {
     name: 'hookbase_create_api_poller',
     description: 'Create a new API poller. On each scheduled run it makes an HTTP request to url, extracts a list of items from the JSON response (response_path), and emits each new item as an event on source_id. Items are deduped across runs by id_field.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /api-pollers'],
     inputSchema: z.object({
       name: z.string().describe('Display name for the poller'),
@@ -93,7 +93,7 @@ export const apiPollerTools = [
   {
     name: 'hookbase_update_api_poller',
     description: 'Update an API poller. Pass only the fields you want to change.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /api-pollers/:id'],
     inputSchema: z.object({
       poller_id: z.string(),

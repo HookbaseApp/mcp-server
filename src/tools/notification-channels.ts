@@ -45,7 +45,7 @@ export const notificationChannelTools = [
       '- pagerduty: `{ routingKey, severity? }`\n' +
       '- webhook: `{ url, secret? }` (signed with HMAC-SHA256 if secret provided)\n' +
       'Requires the "notification_channels" feature on the org plan; admin or owner role required.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /notification-channels'],
     inputSchema: z.object({
       name: z.string().max(100),
@@ -65,7 +65,7 @@ export const notificationChannelTools = [
   {
     name: 'hookbase_update_notification_channel',
     description: 'Update a notification channel. Pass any subset of name/config/is_active. Replacing config requires the same shape as create. Requires admin or owner role.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /notification-channels/:id'],
     inputSchema: z.object({
       channel_id: z.string(),

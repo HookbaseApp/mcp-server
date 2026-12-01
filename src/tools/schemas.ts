@@ -59,7 +59,7 @@ export const schemaTools = [
   {
     name: 'hookbase_update_schema',
     description: 'Update a schema. Pass any subset of name/description/json_schema. Uses HTTP PUT under the hood.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PUT /schemas/:id'],
     inputSchema: z.object({
       schema_id: z.string(),
