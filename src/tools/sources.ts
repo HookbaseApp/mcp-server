@@ -230,7 +230,7 @@ export const sourceTools = [
   {
     name: 'hookbase_update_source',
     description: 'Update an existing source\'s configuration — name, provider, signing secret, verify token, signature enforcement, rate limit, transient mode, or allowed methods. Only the fields you provide are changed; omitted fields keep their current value. Switching to a provider whose secret the vendor issues requires signing_secret in the same update. Turning on reject_invalid_signatures immediately starts rejecting webhooks that fail verification; turning on transient_mode stops new payloads from being stored at rest but does not retroactively delete payloads already stored. To have Hookbase generate a fresh secret use hookbase_rotate_source_secret instead. Returns only a confirmation — call hookbase_get_source (or hookbase_get_source_verify_token) to read the result.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /sources/:id'],
     inputSchema: z.object({
       source_id: z.string().describe(SOURCE_ID_DESC),
@@ -470,7 +470,7 @@ export const sourceTools = [
   {
     name: 'hookbase_set_source_recovery',
     description: 'Turn recovery on or off for a connected source. This changes only that setting: it cannot replace the stored provider key, and no tool on this server takes one. Turning recovery on needs a Pro or Business plan (403 otherwise); turning it off works on any plan and stops the scheduled runs, while the provider\'s webhook stays registered and events keep arriving. Returns the updated connection (as hookbase_get_source_connection does). A 404 means the source is not connected; a 409 with code CONNECTION_CONFLICT means a connect is in progress. Admin or owner only; API keys need the write scope.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /sources/:id/connection'],
     inputSchema: z.object({
       source_id: z.string().describe(SOURCE_ID_DESC),

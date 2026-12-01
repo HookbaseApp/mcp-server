@@ -50,7 +50,7 @@ export const cronGroupTools = [
   {
     name: 'hookbase_update_cron_group',
     description: 'Update a cron group\'s name, description, sort order, or collapsed state. Only the fields you provide are changed; omitted fields keep their current value.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /cron-groups/:id'],
     inputSchema: z.object({
       group_id: z.string(),

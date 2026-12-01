@@ -44,7 +44,7 @@ export const scheduledSendTools = [
     name: 'hookbase_create_scheduled_send',
     description:
       'Schedule a one-shot HTTP request to fire at a future time. URL must be http or https. scheduled_for must be a future ISO-8601 timestamp. Default method POST. headers and payload are arbitrary objects (JSON-encoded server-side).',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /scheduled-sends'],
     inputSchema: z.object({
       url: z.url(),
@@ -86,7 +86,7 @@ export const scheduledSendTools = [
   {
     name: 'hookbase_update_scheduled_send',
     description: 'Update a scheduled send. Only allowed while status is "pending". Pass any subset of fields to change.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /scheduled-sends/:id'],
     inputSchema: z.object({
       send_id: z.string(),
@@ -130,7 +130,7 @@ export const scheduledSendTools = [
   {
     name: 'hookbase_cancel_scheduled_send',
     description: 'Cancel a pending or failed scheduled send. Not idempotent — sent or already-cancelled sends cannot be cancelled again; calling this a second time on the same send returns an error, not a no-op.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     routes: ['DELETE /scheduled-sends/:id'],
     inputSchema: z.object({ send_id: z.string() }).strict(),
     handler: async (args: { send_id: string }) => {

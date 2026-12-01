@@ -68,7 +68,7 @@ export const binTools = [
   {
     name: 'hookbase_update_bin_response',
     description: 'Configure the response a bin returns to incoming webhook requests. status_code clamped to 100–599, body capped at 10KB. Useful for simulating different upstream behavior during integration testing.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /api/bin/:id/response'],
     inputSchema: z.object({
       bin_id: z.string(),

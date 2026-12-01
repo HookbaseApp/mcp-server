@@ -77,7 +77,7 @@ export const transformTools = [
   {
     name: 'hookbase_update_transform',
     description: 'Update a transform. If `code` changes it is re-validated server-side.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /transforms/:id'],
     inputSchema: z.object({
       transform_id: z.string(),

@@ -57,7 +57,7 @@ export const redactionPolicyTools = [
     name: 'hookbase_create_redaction_policy',
     description:
       'Create a redaction policy (admin or owner; requires the "redaction_policies" feature). Each rule has a `match` (type: path | field_name | regex_value | header, value) and `action` (type: redact | mask | hash | remove, optional keepLastN for mask). Pass source_id to scope to one source, omit/null for org-wide. scope controls when rules apply: "storage" (before R2 write), "delivery" (before forwarding), or "both" (default).',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     routes: ['POST /redaction-policies'],
     inputSchema: z.object({
       name: z.string().min(1).max(100),
@@ -84,7 +84,7 @@ export const redactionPolicyTools = [
   {
     name: 'hookbase_update_redaction_policy',
     description: 'Update a redaction policy. PUT semantics — pass the full policy state (name, rules, scope, isActive). Optional source_id reassigns the policy. Cache busts on save but org-wide policies (sourceId null) may take up to 5 min to propagate.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PUT /redaction-policies/:id'],
     inputSchema: z.object({
       policy_id: z.string(),

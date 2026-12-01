@@ -81,7 +81,7 @@ export const filterTools = [
   {
     name: 'hookbase_update_filter',
     description: 'Update a filter\'s name, description, conditions, or logic. Pass only the fields you want to change.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /filters/:id'],
     inputSchema: z.object({
       filter_id: z.string(),

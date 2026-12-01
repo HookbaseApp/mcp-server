@@ -38,7 +38,7 @@ export const cronTools = [
   {
     name: 'hookbase_create_cron_job',
     description: 'Create a new scheduled cron job that fires a real HTTP request on a schedule — for polling a third-party API, running a periodic health check, or triggering a downstream job. Scheduling starts immediately using cron_expression and timezone; use hookbase_update_cron_job afterward to pause it (is_active) or change the schedule, and hookbase_trigger_cron to fire one request on demand without waiting for the schedule. To organize several jobs together, create a cron group first and assign group_id via hookbase_update_cron_job.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /cron'],
     inputSchema: z.object({
       name: z.string().describe('Display name for the cron job'),
@@ -109,7 +109,7 @@ export const cronTools = [
   {
     name: 'hookbase_update_cron_job',
     description: 'Update a cron job. Pass only the fields you want to change. Changing cron_expression or timezone recalculates next run time.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /cron/:id'],
     inputSchema: z.object({
       job_id: z.string(),

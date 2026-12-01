@@ -10,7 +10,7 @@ export const outboundMessageTools = [
   {
     name: 'hookbase_send_event',
     description: 'Send a webhook event to all subscribed endpoints. The event is queued for delivery, not sent synchronously — calls with the same idempotency_key return the original event instead of creating a duplicate. Use labels for filtering which subscriptions receive the event. messagesHeld (present only when above 0) counts the queued messages held because their endpoint\'s circuit is open; they are sent when it recovers.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /send-event'],
     inputSchema: z.object({
       event_type: z.string().describe('Event type name (e.g., "order.created")'),

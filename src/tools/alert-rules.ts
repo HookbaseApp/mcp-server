@@ -54,7 +54,7 @@ export const alertRuleTools = [
       '- anomaly_volume: { type, sourceId, direction?, zThreshold?, windowMinutes?, minBaselineSamples? } (Pro+ only)\n' +
       '- schema_drift: { type, sourceId, alertOn? } (Pro+ only)\n' +
       'The "type" field inside trigger_config must equal trigger_type.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /alert-rules'],
     inputSchema: z.object({
       name: z.string().max(100),
@@ -86,7 +86,7 @@ export const alertRuleTools = [
   {
     name: 'hookbase_update_alert_rule',
     description: 'Update an alert rule. Pass only fields you want to change.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /alert-rules/:id'],
     inputSchema: z.object({
       rule_id: z.string(),

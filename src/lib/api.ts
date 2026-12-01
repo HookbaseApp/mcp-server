@@ -791,7 +791,8 @@ export async function getEvent(eventId: string): Promise<ApiResponse<{ event: Ev
 
 /**
  * Every status an inbound delivery can be in (the deliveries_status_check constraint). GET
- * /deliveries?status= matches one exactly, except that "pending" also returns awaiting_retry and held.
+ * /deliveries?status= matches one exactly, except that "pending" also returns awaiting_retry, held and
+ * throttled.
  */
 export const DELIVERY_STATUSES = [
   'pending', 'delivered', 'failed', 'failed_over', 'schema_failed', 'throttled', 'awaiting_retry', 'held',

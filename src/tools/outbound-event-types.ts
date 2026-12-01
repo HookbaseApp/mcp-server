@@ -138,7 +138,7 @@ export const eventTypeTools = [
   {
     name: 'hookbase_update_event_type',
     description: 'Update an event type. Deprecating it (is_deprecated) is advisory only — it does not block new subscriptions or stop delivery to existing ones; use is_enabled to actually disable it.',
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /event-types/:id'],
     inputSchema: z.object({
       event_type_id: z.string().describe('The ID of the event type to update'),
