@@ -259,9 +259,20 @@ describe('source tools', () => {
       expect(create.verification_method.description).toMatch(/returned once as signingSecret/);
       expect(create.verification_header.description).toMatch(/X-Webhook-Token/);
       expect(create.signing_secret.description).toMatch(/"either"/);
+      expect(create.verification_method.description).toMatch(/16 to 1024 visible ASCII characters \(no spaces\) using at least 8 different characters/);
+      expect(create.verification_method.description).toMatch(/refused \(400\) for providers verified with a key they publish \(wise, wise-sandbox, aws-sns\)/);
+      expect(create.verification_method.description).toMatch(/turn reject_invalid_signatures on unless the call sends it/);
+      expect(create.reject_invalid_signatures.description).toMatch(/true when verification_method is "bearer", "basic" or "header"/);
       const update = props('hookbase_update_source');
       expect(update.verification_method.description).toMatch(/needs signing_secret in the same call/);
       expect(update.verification_method.description).toMatch(/Between "bearer" and "header" the current token is kept/);
+      // Back to "signature": only registration-issued and published-key providers may omit the secret.
+      expect(update.verification_method.description).toMatch(/at registration \(asana, notion/);
+      expect(update.verification_method.description).toMatch(/including vendor-issued secrets such as Stripe's, the switch without it is a 400/);
+      expect(update.verification_method.description).not.toMatch(/awaitingSigningSecret, or when the provider needs none/);
+      expect(update.reject_invalid_signatures.description).toMatch(/turns it on unless the same call sends it/);
+      const adopt = (tool('hookbase_adopt_source_pending_verification') as unknown as { description: string }).description;
+      expect(adopt).toMatch(/Refused with a 400 on a source whose verification_method is "bearer", "basic" or "header"/);
       const rotate = (tool('hookbase_rotate_source_secret') as unknown as { description: string }).description;
       expect(rotate).toMatch(/"bearer", "basic" or "header"/);
       expect(rotate).toMatch(/"operator" or "either"/);

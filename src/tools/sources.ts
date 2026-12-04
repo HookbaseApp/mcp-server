@@ -55,12 +55,14 @@ const VERIFICATION_METHODS_DESC =
   'vendor whose only option is custom headers or basic auth): "bearer" — the sender sends ' +
   '"Authorization: Bearer <token>"; "basic" — HTTP Basic auth, "Authorization: Basic <base64 of ' +
   'username:password>"; "header" — the sender sends "<verification_header>: <token>". For these three, ' +
-  'signing_secret holds the credential. One the user types needs at least 16 characters and no spaces; ' +
-  'for "basic" it is "username:password" or its base64, with a password of at least 16 characters (use ' +
-  'this form when the sender\'s settings ask for a username and password). A "basic" credential is ' +
-  'stored and returned base64-encoded, so the sender sends "Basic <signingSecret>". The provider still ' +
-  'sets event types and duplicate ids. A static credential proves who sent a request, not that its body ' +
-  'is unchanged, so prefer "signature" when the provider signs.';
+  'signing_secret holds the credential. One the user types must be 16 to 1024 visible ASCII characters ' +
+  '(no spaces) using at least 8 different characters, or the API answers 400; for "basic" it is ' +
+  '"username:password" or its base64, and those rules apply to the password (use this form when the ' +
+  'sender\'s settings ask for a username and password). A "basic" credential is stored and returned ' +
+  'base64-encoded, so the sender sends "Basic <signingSecret>". The provider still sets event types and ' +
+  'duplicate ids. Header auth is refused (400) for providers verified with a key they publish (wise, ' +
+  'wise-sandbox, aws-sns): keep "signature" for them. A static credential proves who sent a request, not ' +
+  'that its body is unchanged, so prefer "signature" when the provider signs.';
 
 const VERIFICATION_HEADER_DESC =
   'Only for verification_method "header", which requires it: the request header the sender puts the ' +
@@ -219,7 +221,7 @@ export const sourceTools = [
       description: z.string().optional().describe('Optional description of the source'),
       signing_secret: z.string().optional().describe(SIGNING_SECRET_DESC),
       verify_token: z.string().optional().describe('WhatsApp/Meta only (the API returns 400 for any other provider): the "Verify token" Meta checks when the URL is registered. Omit it and Hookbase generates one, returned as verifyToken.'),
-      reject_invalid_signatures: z.boolean().optional().describe('Whether to reject webhooks with invalid signatures'),
+      reject_invalid_signatures: z.boolean().optional().describe('Whether to reject webhooks with invalid signatures. Defaults to false, or to true when verification_method is "bearer", "basic" or "header" (send false to accept requests with a missing or wrong credential and only mark them unverified).'),
       rate_limit_per_minute: z.number().optional().describe('Maximum webhooks per minute (rate limiting)'),
       transient_mode: z.boolean().optional().describe('Enable transient mode - payloads never stored at rest (HIPAA/GDPR compliance). Disables replay and payload viewing.'),
       allowed_methods: z.array(z.enum(INGEST_METHODS)).max(MAX_COLLECTION).optional().describe(ALLOWED_METHODS_DESC),
@@ -227,7 +229,8 @@ export const sourceTools = [
       verification_method: z.enum(api.SOURCE_VERIFICATION_METHODS).optional().describe(
         VERIFICATION_METHODS_DESC + ' On create, omit signing_secret for these and Hookbase generates the ' +
         'credential (for "basic", base64 of hookbase:<token>), returned once as signingSecret; the reply\'s ' +
-        'message names the header the sender must send it in.',
+        'message names the header the sender must send it in. These three also turn ' +
+        'reject_invalid_signatures on unless the call sends it, so requests without the credential are rejected.',
       ),
       verification_header: z.string().max(100).optional().describe(VERIFICATION_HEADER_DESC),
     }).strict(),
@@ -299,18 +302,21 @@ export const sourceTools = [
       provider: z.string().nullable().optional().describe('Change the source\'s provider (null clears it). ' + PROVIDER_DESC),
       signing_secret: z.string().nullable().optional().describe('Set the signing secret (e.g. one the user copied from the vendor, or Asana\'s secret once it has been issued); null removes it, except on a "bearer", "basic" or "header" source, which always needs a credential (a 400: send a new one, or use hookbase_rotate_source_secret). Takes effect immediately — the old secret stops verifying. ' + SIGNING_SECRET_DESC),
       verify_token: z.string().nullable().optional().describe('WhatsApp/Meta only: set the verify token, or pass "" / null to have Hookbase generate a new one (read it back with hookbase_get_source_verify_token).'),
-      reject_invalid_signatures: z.boolean().optional().describe('Whether to reject invalid signatures'),
+      reject_invalid_signatures: z.boolean().optional().describe('Whether to reject invalid signatures (or, on a "bearer", "basic" or "header" source, a missing or wrong credential). Switching verification_method from "signature" into one of those turns it on unless the same call sends it.'),
       rate_limit_per_minute: z.number().optional().describe('Maximum webhooks per minute'),
       transient_mode: z.boolean().optional().describe('Enable transient mode - payloads never stored at rest (HIPAA/GDPR compliance)'),
       allowed_methods: z.array(z.enum(INGEST_METHODS)).max(MAX_COLLECTION).optional().describe(ALLOWED_METHODS_DESC + ' Pass [] to revert to accepting any method.'),
       verification_method: z.enum(api.SOURCE_VERIFICATION_METHODS).optional().describe(
         'Change how requests are checked. It takes effect immediately, so update the sender at the same ' +
         'time. Switching between "signature" and "bearer"/"basic"/"header", or into or out of "basic", ' +
-        'needs signing_secret in the same call: the new credential (the user chooses it: at least 16 ' +
-        'characters, no spaces; for "basic", "username:password"), or, back to "signature", the provider\'s ' +
-        'signing secret (it may be left out only when the vendor issues it, which leaves the source ' +
-        'awaitingSigningSecret, or when the provider needs none). Between "bearer" and "header" the current ' +
-        'token is kept. Moving to "header" also needs verification_header. ' +
+        'needs signing_secret in the same call: the new credential (the user chooses it; the rules are ' +
+        'below), or, back to "signature", the provider\'s signing secret. That may be left out only for ' +
+        'providers that issue it at registration (asana, notion; the source then awaits it) or verify with ' +
+        'a key they publish (wise, wise-sandbox, aws-sns); for every other provider, including vendor-issued ' +
+        'secrets such as Stripe\'s, the switch without it is a 400. Between "bearer" and "header" the current ' +
+        'token is kept. Moving to "header" also needs verification_header. Switching from "signature" into ' +
+        'a header method turns reject_invalid_signatures on unless the same call sends it; between header ' +
+        'methods the setting is kept. ' +
         'To end up with a Hookbase-generated credential, switch with one the user chose, then call ' +
         'hookbase_rotate_source_secret. ' + VERIFICATION_METHODS_DESC,
       ),
@@ -460,7 +466,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_adopt_source_pending_verification',
-    description: 'Make the parked verification token (see hookbase_get_source_pending_verification) this source\'s signing secret, replacing any existing one, and discard the pending copy. The token arrived unauthenticated, so only adopt it after the user confirms the vendor accepted it (e.g. Notion shows the subscription as verified). Returns a 404 error when no token is waiting.',
+    description: 'Make the parked verification token (see hookbase_get_source_pending_verification) this source\'s signing secret, replacing any existing one, and discard the pending copy. The token arrived unauthenticated, so only adopt it after the user confirms the vendor accepted it (e.g. Notion shows the subscription as verified). Returns a 404 error when no token is waiting. Refused with a 400 on a source whose verification_method is "bearer", "basic" or "header": it checks its own credential, so no vendor token is parked or adopted.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     routes: ['POST /sources/:id/pending-verification/adopt'],
     inputSchema: z.object({
