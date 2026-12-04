@@ -105,7 +105,7 @@ Add it as a remote MCP connector:
 
 The organization is automatically detected from your API key. The result is cached at `~/.config/hookbase/mcp.json` (or `$XDG_CONFIG_HOME/hookbase/mcp.json`) so subsequent boots skip the `/api/auth/me` round-trip. Delete the file to force a refresh.
 
-## Available Tools (156)
+## Available Tools (157)
 
 ### Inbound Webhooks
 
@@ -138,21 +138,26 @@ A source connected to Stripe, GitHub or Paddle has a webhook Hookbase registered
 - `hookbase_get_provider` - Full setup detail for one provider: secret source/label/instructions, verify token, setup guide, event types
 
 #### Destinations
-- `hookbase_list_destinations` - List destinations (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
-- `hookbase_get_destination` - Get destination details, including `hasSigningSecret` (never the secret)
-- `hookbase_create_destination` - Create new destination: HTTP, queue (SQS, EventBridge, Service Bus, Pub/Sub, OCI Queue), storage (S3, R2, GCS, Azure Blob), or a bridge that publishes outbound events. An HTTP destination's `signingSecret` (verifies the `webhook-signature` header) is returned once
-- `hookbase_update_destination` - Update destination config (returns a confirmation only)
+- `hookbase_list_destinations` - List destinations, each with its `purpose` (`live` or `shadow`) (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
+- `hookbase_get_destination` - Get destination details, including `purpose` and `hasSigningSecret` (never the secret)
+- `hookbase_create_destination` - Create new destination: HTTP, queue (SQS, EventBridge, Service Bus, Pub/Sub, OCI Queue), storage (S3, R2, GCS, Azure Blob), or a bridge that publishes outbound events. An HTTP destination's `signingSecret` (verifies the `webhook-signature` header) is returned once. `purpose: "shadow"` makes a [shadow destination](#shadow-traffic)
+- `hookbase_update_destination` - Update destination config (returns a confirmation only; `type` and `purpose` can't change)
 - `hookbase_delete_destination` - Delete a destination (cascades to its routes and their deliveries, including pending/queued ones)
 - `hookbase_test_destination` - Test destination connectivity (a dry run for bridges, with an optional sample payload)
 - `hookbase_reveal_destination_secret` - Reveal an HTTP destination's signing secret (audit-logged), with `previousSecretExpiresAt` during a rotation's grace period
 - `hookbase_rotate_destination_secret` - Issue a new HTTP destination signing secret; for `grace_period_seconds` (default 3600, 0 to 86400) deliveries carry both signatures
 
 #### Routes
-- `hookbase_list_routes` - List routes, with each route's hold setting (`holdOnCircuitOpen`) (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
-- `hookbase_get_route` - Get route details, including `heldCount` (deliveries held while its circuit is open, counted to 10,000; `heldCountCapped` means more)
-- `hookbase_create_route` - Create source→destination route; `hold_on_circuit_open: false` dead-letters deliveries while the circuit is open instead of holding them (default `true`)
-- `hookbase_update_route` - Update route config, including `hold_on_circuit_open` (returns a confirmation only)
+- `hookbase_list_routes` - List routes, with each route's hold setting (`holdOnCircuitOpen`), `mode` (`live` / `shadow`) and `sampleRate` (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
+- `hookbase_get_route` - Get route details, including `mode`, `sampleRate` and `heldCount` (deliveries held while its circuit is open, counted to 10,000; `heldCountCapped` means more)
+- `hookbase_create_route` - Create source→destination route; `hold_on_circuit_open: false` dead-letters deliveries while the circuit is open instead of holding them (default `true`). A shadow route takes `sample_rate`; `mode` asserts the destination's purpose
+- `hookbase_update_route` - Update route config, including `hold_on_circuit_open` and a shadow route's `sample_rate` (returns a confirmation only)
 - `hookbase_delete_route` - Delete a route (only its own delivery history; source/destination/filter/transform are untouched)
+
+#### Shadow Traffic
+A shadow destination (`purpose: "shadow"` on `hookbase_create_destination`, Pro and Business) receives sampled copies of your production webhooks with personal data always replaced by realistic fakes, for new code on a tunnel or a preview deployment. It is an HTTP destination with no static IP, and its URL is an external URL or one of your tunnels (`https://api.hookbase.app/t/<subdomain>`, optionally followed by a path). Its purpose never changes. Every route to it is a shadow route (`mode: "shadow"`): `sample_rate` (0.0001 to 1, default 1) is the share of matching events copied, chosen deterministically. Each copy is sent once with no retries, signed with the shadow destination's secret, with `X-Hookbase-Shadow: 1` and a `webhook-id` starting with `shd_`; it is skipped when its event is over 15 minutes old. Copies never create deliveries and don't affect event status, analytics, alerts or billing, and a replay can't target a shadow destination. See the [Shadow Traffic guide](https://www.hookbase.app/docs/receive/guide/shadow-traffic).
+
+- `hookbase_list_shadow_deliveries` - A shadow route's copy log, newest first: each copy's `status` (`sending` / `delivered` / `failed` / `skipped` / `unknown`), `reason`, `statusCode`, `latencyMs`, `responseExcerpt` and `scrubbedValues` (`limit` 1-100, default 50; pass `nextCursor` as `cursor`)
 
 #### Events
 - `hookbase_list_events` - Query events with filters

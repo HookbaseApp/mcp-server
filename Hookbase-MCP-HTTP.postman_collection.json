@@ -1131,6 +1131,39 @@
             "description": "Delete a route."
           },
           "response": []
+        },
+        {
+          "name": "hookbase_list_shadow_deliveries",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_list_shadow_deliveries\",\n    \"arguments\": {\n      \"route_id\": \"{{route_id}}\",\n      \"limit\": 50\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "List a shadow route's copy log, newest first: each sampled, scrubbed copy's status, reason, status code, latency and response excerpt. Shadow copies never appear in deliveries. Pass nextCursor as cursor for the next page."
+          },
+          "response": []
         }
       ]
     },
