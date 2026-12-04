@@ -16,11 +16,17 @@ const SECRET_SOURCE_DESC =
   'and pass it as signing_secret to hookbase_create_source, which rejects the create without it for ' +
   'format-checked vendor keys; for the rest a create without it stores no secret (awaitingSigningSecret=true, events unverified until it is set). "public_key" — the vendor\'s public verification key; ask the user to paste it. ' +
   '"operator" — the vendor only has an input field; omit signing_secret, Hookbase generates one, and the ' +
-  'user pastes the returned signingSecret into the vendor. "built_in" — the vendor publishes one key ' +
+  'user pastes the returned signingSecret into the vendor. "either" — the vendor issues a secret and ' +
+  'also accepts one typed in (e.g. Tally, Bitbucket, Jira, Heroku, Calendly, LaunchDarkly, Sumsub): if ' +
+  'the user already has the vendor\'s secret, pass it as signing_secret; otherwise omit it, Hookbase ' +
+  'generates one, and the user pastes the returned signingSecret into the vendor (secretInstruction ' +
+  'covers both). Hookbase can rotate it, as for "operator". "built_in" — the vendor publishes one key ' +
   'Hookbase already has; send no secret (the API rejects one) — events are still verified. "none" — the ' +
   'vendor does not sign (or Hookbase cannot verify it); no secret needed. secretAfterRegistration=true ' +
   'means the vendor issues its secret only after the ingest URL is registered: create the source ' +
-  'without one, then set it later (Notion\'s token is parked — see hookbase_get_source_pending_verification).';
+  'without one, then set it later (Notion\'s token is parked — see hookbase_get_source_pending_verification). ' +
+  'secretSource describes the provider\'s signature only: a source created with verification_method ' +
+  '"bearer", "basic" or "header" checks a static credential instead, whatever the secretSource.';
 
 const CATEGORIES =
   'payments, developer-tools, e-commerce, communication, email, crm, auth, infrastructure, monitoring, ' +

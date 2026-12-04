@@ -29,7 +29,9 @@ const PROVIDER_DESC =
   'source that should accept unsigned requests. Use "standard-webhooks" (alias "svix") for any sender ' +
   'built on Standard Webhooks / Svix; "clerk", "resend", "render", "etsy" and "stytch" are accepted as ' +
   'aliases for it. Use "custom" (alias "generic") for a sender that signs the raw body with HMAC-SHA256 ' +
-  'in its own header. An unknown value is rejected by the API with a 400.';
+  'in its own header. An unknown value is rejected by the API with a 400. The provider also sets each ' +
+  'event\'s type and duplicate id, so keep it when verification_method checks a header credential instead ' +
+  'of its signature.';
 
 const SIGNING_SECRET_DESC =
   'Signing secret (or public key) used to verify this source\'s webhooks. Whether to send it depends ' +
@@ -37,9 +39,44 @@ const SIGNING_SECRET_DESC =
   'ask the user to paste it (required for Standard Webhooks/svix/clerk/resend, airtable, ' +
   'gitlab-signing-token, and supabase-auth-hooks, and format-checked); "public_key" — paste the ' +
   'vendor\'s public key (required); "operator" — omit it and Hookbase generates one, returned once as ' +
-  'signingSecret for the user to paste into the vendor; "built_in" (wise, wise-sandbox, aws-sns) — ' +
-  'never send one (400); "none" — optional, only for a custom HMAC secret. Asana and Notion issue ' +
-  'their secret only after the URL is registered: omit it on create.';
+  'signingSecret for the user to paste into the vendor; "either" — the vendor issues one and also ' +
+  'accepts one typed in: pass the vendor\'s if the user has it, otherwise omit it as for "operator"; ' +
+  '"built_in" (wise, wise-sandbox, aws-sns) — never send one (400); "none" — optional, only for a ' +
+  'custom HMAC secret. Asana and Notion issue their secret only after the URL is registered: omit it ' +
+  'on create. With verification_method "bearer", "basic" or "header" none of this applies: ' +
+  'signing_secret is then the static credential the sender puts in the header (see verification_method).';
+
+// What each verificationMethod means; shared by create and update, whose credential rules differ.
+const VERIFICATION_METHODS_DESC =
+  'How Hookbase checks that a request to this source is genuine. "signature" (the default) — the ' +
+  'provider\'s signature scheme, with signing_secret as its secret; use it whenever the provider signs ' +
+  'its webhooks. The other three check a static credential in a request header instead, for a sender ' +
+  'that cannot sign but can add a header or HTTP Basic auth (an internal service, a no-code tool, a ' +
+  'vendor whose only option is custom headers or basic auth): "bearer" — the sender sends ' +
+  '"Authorization: Bearer <token>"; "basic" — HTTP Basic auth, "Authorization: Basic <base64 of ' +
+  'username:password>"; "header" — the sender sends "<verification_header>: <token>". For these three, ' +
+  'signing_secret holds the credential. One the user types needs at least 16 characters and no spaces; ' +
+  'for "basic" it is "username:password" or its base64, with a password of at least 16 characters (use ' +
+  'this form when the sender\'s settings ask for a username and password). A "basic" credential is ' +
+  'stored and returned base64-encoded, so the sender sends "Basic <signingSecret>". The provider still ' +
+  'sets event types and duplicate ids. A static credential proves who sent a request, not that its body ' +
+  'is unchanged, so prefer "signature" when the provider signs.';
+
+const VERIFICATION_HEADER_DESC =
+  'Only for verification_method "header", which requires it: the request header the sender puts the ' +
+  'token in, e.g. "X-Webhook-Token". At most 100 characters; matched case-insensitively and stored ' +
+  'lowercase. Sending it with any other method is a 400. Headers Hookbase stores with events or that ' +
+  'HTTP or Cloudflare set are refused with a 400 (e.g. Content-Type, User-Agent, Host, Idempotency-Key, ' +
+  'webhook-id, X-GitHub-Event, and any name starting with cf-, x-forwarded-, x-hookbase- or content-); ' +
+  'a custom X-... name is safe.';
+
+/** The header a header-auth source's sender must send, for the create reply; null for 'signature'. */
+function credentialUsage(method: string | undefined, header: string | null | undefined): string | null {
+  if (method === 'bearer') return 'Every request must carry the header "Authorization: Bearer <signingSecret>".';
+  if (method === 'basic') return 'Every request must carry the header "Authorization: Basic <signingSecret>" (signingSecret is username:password, base64-encoded).';
+  if (method === 'header' && header) return `Every request must carry the header "${header}: <signingSecret>".`;
+  return null;
+}
 
 const SOURCE_ID_DESC = 'The source ID or slug';
 
@@ -100,7 +137,7 @@ function connectionDetail(c: api.SourceConnection) {
 export const sourceTools = [
   {
     name: 'hookbase_list_sources',
-    description: 'List webhook sources in the organization. A source is an ingest endpoint that receives incoming webhooks from a provider like GitHub or Stripe and records them as events — it forwards nothing on its own until hookbase_create_route connects it to a destination. Returns summary fields including eventCount, routeCount and connection ({provider, status, environment, reconcileEnabled} for a source connected to Stripe, GitHub or Paddle, else null); use hookbase_get_source for one source\'s full configuration. ' + PAGED_LIST_NOTE,
+    description: 'List webhook sources in the organization. A source is an ingest endpoint that receives incoming webhooks from a provider like GitHub or Stripe and records them as events — it forwards nothing on its own until hookbase_create_route connects it to a destination. Returns summary fields including eventCount, routeCount, verificationMethod ("signature", or "bearer"/"basic"/"header" for a source that checks a static credential) and connection ({provider, status, environment, reconcileEnabled} for a source connected to Stripe, GitHub or Paddle, else null); use hookbase_get_source for one source\'s full configuration. ' + PAGED_LIST_NOTE,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /sources'],
     inputSchema: z.object({ ...pageInputs }).strict(),
@@ -115,6 +152,9 @@ export const sourceTools = [
           name: s.name,
           slug: s.slug,
           provider: s.provider,
+          // Absent before the API had header auth, when every source was checked by its signature.
+          verificationMethod: s.verificationMethod ?? 'signature',
+          verificationHeader: s.verificationHeader ?? null,
           isActive: s.isActive,
           transientMode: s.transientMode ?? false,
           allowedMethods: s.allowedMethods ?? [],
@@ -129,7 +169,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_get_source',
-    description: 'Get full configuration for a single source, including its allowed HTTP methods, rate limit, and signature-verification settings. The signing secret itself is never returned here — only hasSigningSecret and signingSecretLast4; use hookbase_reveal_source_secret to read the full value. awaitingSigningSecret=true means no secret is stored and only the vendor can issue one (e.g. Stripe or Shopify when the create omitted it, or Asana/Notion, which issue it only after the ingest URL is registered), so events are accepted but not verified until it is set with hookbase_update_source signing_secret (or, for Notion, adopted via hookbase_adopt_source_pending_verification). verifiesWithoutSecret=true means the provider publishes a key Hookbase already has (wise, aws-sns), so events are verified with no secret. catalogProvider is the provider-catalog entry id the source was created for (null when none was given). connection is {provider, status, environment, reconcileEnabled} when the source is connected to Stripe, GitHub or Paddle (Hookbase registered the provider\'s webhook and recovers events it failed to deliver; hookbase_get_source_connection has the details), else null.',
+    description: 'Get full configuration for a single source, including its allowed HTTP methods, rate limit, and signature-verification settings. The signing secret itself is never returned here — only hasSigningSecret and signingSecretLast4; use hookbase_reveal_source_secret to read the full value. awaitingSigningSecret=true means no secret is stored and only the vendor can issue one (e.g. Stripe or Shopify when the create omitted it, or Asana/Notion, which issue it only after the ingest URL is registered), so events are accepted but not verified until it is set with hookbase_update_source signing_secret (or, for Notion, adopted via hookbase_adopt_source_pending_verification). verifiesWithoutSecret=true means the provider publishes a key Hookbase already has (wise, aws-sns), so events are verified with no secret. verificationMethod says how requests are checked: "signature" (the provider\'s scheme) or a static credential, which is then what the signing secret holds — "bearer" (Authorization: Bearer <secret>), "basic" (Authorization: Basic <secret>, the base64 of username:password) or "header" (the secret in the header named by verificationHeader, which is null for every other method). catalogProvider is the provider-catalog entry id the source was created for (null when none was given). connection is {provider, status, environment, reconcileEnabled} when the source is connected to Stripe, GitHub or Paddle (Hookbase registered the provider\'s webhook and recovers events it failed to deliver; hookbase_get_source_connection has the details), else null.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /sources/:id'],
     inputSchema: z.object({
@@ -148,6 +188,8 @@ export const sourceTools = [
           slug: s.slug,
           provider: s.provider,
           description: s.description,
+          verificationMethod: s.verificationMethod ?? 'signature',
+          verificationHeader: s.verificationHeader ?? null,
           // GET masks the secret: it returns hasSigningSecret + signingSecretLast4, never the raw value.
           hasSigningSecret: s.hasSigningSecret,
           signingSecretLast4: s.signingSecretLast4,
@@ -167,7 +209,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_create_source',
-    description: 'Create a new webhook source. Sources receive incoming webhooks and can be connected to destinations via routes. Before creating one for a named vendor, call hookbase_get_provider to find the right provider value and its secretSource: if it is "provider" or "public_key", ask the user for the vendor-issued secret/key and pass it as signing_secret (for public keys and format-checked vendor keys such as Standard Webhooks/svix the API rejects the create without it; for the rest the source is created with no secret and awaitingSigningSecret=true, so events are not verified until it is set); if it is "operator", omit signing_secret and give the user the returned signingSecret to paste into the vendor — it is shown only here (hookbase_reveal_source_secret can read it later). The response also carries ingestUrl (the URL to register with the vendor), verifyToken for WhatsApp/Meta, and awaitingSigningSecret=true when no secret was stored for a vendor-issued provider (including Asana and Notion, which issue it only after the URL is registered). When the source is for a catalog entry whose hookbaseProvider is "custom" (e.g. Salesforce, Plaid, Microsoft Teams, Mollie, Docker Hub, DigitalOcean), pass that entry\'s id as catalog_provider: it cannot be added later.',
+    description: 'Create a new webhook source. Sources receive incoming webhooks and can be connected to destinations via routes. Before creating one for a named vendor, call hookbase_get_provider to find the right provider value and its secretSource: if it is "provider" or "public_key", ask the user for the vendor-issued secret/key and pass it as signing_secret (for public keys and format-checked vendor keys such as Standard Webhooks/svix the API rejects the create without it; for the rest the source is created with no secret and awaitingSigningSecret=true, so events are not verified until it is set); if it is "operator", omit signing_secret and give the user the returned signingSecret to paste into the vendor — it is shown only here (hookbase_reveal_source_secret can read it later); if it is "either", pass the vendor\'s secret when the user already has one, otherwise omit it as for "operator". For a sender that cannot sign but can send a fixed credential in a header, set verification_method to "bearer", "basic" or "header" (see its description): Hookbase then generates the credential unless signing_secret is given, and the reply says which header the sender must send it in. The response also carries ingestUrl (the URL to register with the vendor), verifyToken for WhatsApp/Meta, and awaitingSigningSecret=true when no secret was stored for a vendor-issued provider (including Asana and Notion, which issue it only after the URL is registered). When the source is for a catalog entry whose hookbaseProvider is "custom" (e.g. Salesforce, Plaid, Microsoft Teams, Mollie, Docker Hub, DigitalOcean), pass that entry\'s id as catalog_provider: it cannot be added later.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     routes: ['POST /sources'],
     inputSchema: z.object({
@@ -182,6 +224,12 @@ export const sourceTools = [
       transient_mode: z.boolean().optional().describe('Enable transient mode - payloads never stored at rest (HIPAA/GDPR compliance). Disables replay and payload viewing.'),
       allowed_methods: z.array(z.enum(INGEST_METHODS)).max(MAX_COLLECTION).optional().describe(ALLOWED_METHODS_DESC),
       catalog_provider: z.string().optional().describe(CATALOG_PROVIDER_DESC),
+      verification_method: z.enum(api.SOURCE_VERIFICATION_METHODS).optional().describe(
+        VERIFICATION_METHODS_DESC + ' On create, omit signing_secret for these and Hookbase generates the ' +
+        'credential (for "basic", base64 of hookbase:<token>), returned once as signingSecret; the reply\'s ' +
+        'message names the header the sender must send it in.',
+      ),
+      verification_header: z.string().max(100).optional().describe(VERIFICATION_HEADER_DESC),
     }).strict(),
     handler: async (args: {
       name: string;
@@ -195,6 +243,8 @@ export const sourceTools = [
       transient_mode?: boolean;
       allowed_methods?: string[];
       catalog_provider?: string;
+      verification_method?: api.SourceVerificationMethod;
+      verification_header?: string;
     }) => {
       const result = await api.createSource(args.name, args.slug, args.provider, {
         description: args.description,
@@ -205,18 +255,27 @@ export const sourceTools = [
         transientMode: args.transient_mode,
         allowedMethods: args.allowed_methods,
         catalogProvider: args.catalog_provider,
+        verificationMethod: args.verification_method,
+        verificationHeader: args.verification_header,
       });
       if (result.error) {
         return { error: result.error };
       }
       const s = result.data?.source;
+      const verificationMethod = s?.verificationMethod ?? 'signature';
+      const verificationHeader = s?.verificationHeader ?? null;
+      const usage = credentialUsage(verificationMethod, verificationHeader);
       return {
-        message: 'Source created successfully',
+        message: usage
+          ? `Source created successfully. ${usage} signingSecret is shown only here (hookbase_reveal_source_secret can read it later).`
+          : 'Source created successfully',
         source: s ? {
           id: s.id,
           name: s.name,
           slug: s.slug,
           provider: s.provider,
+          verificationMethod,
+          verificationHeader,
           ingestUrl: s.ingestUrl,
           // null for built-in-key and secret-after-registration providers.
           signingSecret: s.signingSecret ?? null,
@@ -229,7 +288,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_update_source',
-    description: 'Update an existing source\'s configuration — name, provider, signing secret, verify token, signature enforcement, rate limit, transient mode, or allowed methods. Only the fields you provide are changed; omitted fields keep their current value. Switching to a provider whose secret the vendor issues requires signing_secret in the same update. Turning on reject_invalid_signatures immediately starts rejecting webhooks that fail verification; turning on transient_mode stops new payloads from being stored at rest but does not retroactively delete payloads already stored. To have Hookbase generate a fresh secret use hookbase_rotate_source_secret instead. Returns only a confirmation — call hookbase_get_source (or hookbase_get_source_verify_token) to read the result.',
+    description: 'Update an existing source\'s configuration — name, provider, signing secret, verification method, verify token, signature enforcement, rate limit, transient mode, or allowed methods. Only the fields you provide are changed; omitted fields keep their current value. Switching to a provider whose secret the vendor issues requires signing_secret in the same update, and so does most switching of verification_method (see its description). Turning on reject_invalid_signatures immediately starts rejecting webhooks that fail verification; turning on transient_mode stops new payloads from being stored at rest but does not retroactively delete payloads already stored. To have Hookbase generate a fresh secret use hookbase_rotate_source_secret instead. Returns only a confirmation — call hookbase_get_source (or hookbase_get_source_verify_token) to read the result.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PATCH /sources/:id'],
     inputSchema: z.object({
@@ -238,12 +297,28 @@ export const sourceTools = [
       description: z.string().optional().describe('New description'),
       is_active: z.boolean().optional().describe('Enable or disable the source'),
       provider: z.string().nullable().optional().describe('Change the source\'s provider (null clears it). ' + PROVIDER_DESC),
-      signing_secret: z.string().nullable().optional().describe('Set the signing secret (e.g. one the user copied from the vendor, or Asana\'s secret once it has been issued); null removes it. Takes effect immediately — the old secret stops verifying. ' + SIGNING_SECRET_DESC),
+      signing_secret: z.string().nullable().optional().describe('Set the signing secret (e.g. one the user copied from the vendor, or Asana\'s secret once it has been issued); null removes it, except on a "bearer", "basic" or "header" source, which always needs a credential (a 400: send a new one, or use hookbase_rotate_source_secret). Takes effect immediately — the old secret stops verifying. ' + SIGNING_SECRET_DESC),
       verify_token: z.string().nullable().optional().describe('WhatsApp/Meta only: set the verify token, or pass "" / null to have Hookbase generate a new one (read it back with hookbase_get_source_verify_token).'),
       reject_invalid_signatures: z.boolean().optional().describe('Whether to reject invalid signatures'),
       rate_limit_per_minute: z.number().optional().describe('Maximum webhooks per minute'),
       transient_mode: z.boolean().optional().describe('Enable transient mode - payloads never stored at rest (HIPAA/GDPR compliance)'),
       allowed_methods: z.array(z.enum(INGEST_METHODS)).max(MAX_COLLECTION).optional().describe(ALLOWED_METHODS_DESC + ' Pass [] to revert to accepting any method.'),
+      verification_method: z.enum(api.SOURCE_VERIFICATION_METHODS).optional().describe(
+        'Change how requests are checked. It takes effect immediately, so update the sender at the same ' +
+        'time. Switching between "signature" and "bearer"/"basic"/"header", or into or out of "basic", ' +
+        'needs signing_secret in the same call: the new credential (the user chooses it: at least 16 ' +
+        'characters, no spaces; for "basic", "username:password"), or, back to "signature", the provider\'s ' +
+        'signing secret (it may be left out only when the vendor issues it, which leaves the source ' +
+        'awaitingSigningSecret, or when the provider needs none). Between "bearer" and "header" the current ' +
+        'token is kept. Moving to "header" also needs verification_header. ' +
+        'To end up with a Hookbase-generated credential, switch with one the user chose, then call ' +
+        'hookbase_rotate_source_secret. ' + VERIFICATION_METHODS_DESC,
+      ),
+      verification_header: z.string().max(100).nullable().optional().describe(
+        'Name the header when switching to "header", or rename it on a "header" source (the token is ' +
+        'kept). Leave it out (or null) with any other method: moving away from "header" drops it. ' +
+        VERIFICATION_HEADER_DESC,
+      ),
     }).strict(),
     handler: async (args: {
       source_id: string;
@@ -257,6 +332,8 @@ export const sourceTools = [
       rate_limit_per_minute?: number;
       transient_mode?: boolean;
       allowed_methods?: string[];
+      verification_method?: api.SourceVerificationMethod;
+      verification_header?: string | null;
     }) => {
       const result = await api.updateSource(args.source_id, {
         name: args.name,
@@ -269,6 +346,8 @@ export const sourceTools = [
         rateLimitPerMinute: args.rate_limit_per_minute,
         transientMode: args.transient_mode,
         allowedMethods: args.allowed_methods,
+        verificationMethod: args.verification_method,
+        verificationHeader: args.verification_header,
       });
       if (result.error) {
         return { error: result.error };
@@ -295,7 +374,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_rotate_source_secret',
-    description: 'Have Hookbase generate a new signing secret for a source. Returns the new secret (save it securely) - unlike endpoint secret rotation, there is no grace period: the old secret stops verifying signatures immediately, so update every sender using it before rotating. Only works for providers whose secret Hookbase generates (secretSource "operator", or custom/no provider). The API returns 400 for built-in-key providers (wise, wise-sandbox, aws-sns: nothing to rotate), public-key providers (paste the vendor\'s new key via hookbase_update_source signing_secret), vendor-issued secrets such as Standard Webhooks/svix/clerk/resend, gitlab-signing-token or airtable (regenerate it at the vendor, then set it with hookbase_update_source), and every other provider whose secret the vendor issues (secretSource "provider", e.g. stripe, shopify, slack, twilio, and asana/notion after registration).',
+    description: 'Have Hookbase generate a new signing secret for a source. Returns the new secret (save it securely) - unlike endpoint secret rotation, there is no grace period: the old secret stops verifying signatures immediately, so update every sender using it before rotating. Works for every source whose verification_method is "bearer", "basic" or "header" (the static credential is regenerated, whatever the provider; for "basic", as base64 of hookbase:<token>), and for signature sources whose secret Hookbase can generate (secretSource "operator" or "either", or custom/no provider). For signature sources the API returns 400 for built-in-key providers (wise, wise-sandbox, aws-sns: nothing to rotate), public-key providers (paste the vendor\'s new key via hookbase_update_source signing_secret), vendor-issued secrets such as Standard Webhooks/svix/clerk/resend, gitlab-signing-token or airtable (regenerate it at the vendor, then set it with hookbase_update_source), and every other provider whose secret the vendor issues (secretSource "provider", e.g. stripe, shopify, slack, twilio, and asana/notion after registration).',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     routes: ['POST /sources/:id/rotate-secret'],
     inputSchema: z.object({
@@ -314,7 +393,7 @@ export const sourceTools = [
   },
   {
     name: 'hookbase_reveal_source_secret',
-    description: 'Reveal the full signing secret currently stored on a source (hookbase_get_source only shows the last 4 characters). Use it when the user needs to paste a Hookbase-generated secret into the vendor after the create response is gone. Returns 404 when the source has no secret (built-in-key providers, or one still awaiting its secret). Requires an API key with write scope and a member+ role.',
+    description: 'Reveal the full signing secret currently stored on a source (hookbase_get_source only shows the last 4 characters). Use it when the user needs to paste a Hookbase-generated secret into the vendor (or, for a "bearer", "basic" or "header" source, give the sender its credential) after the create response is gone. Returns 404 when the source has no secret (built-in-key providers, or one still awaiting its secret). Requires an API key with write scope and a member+ role.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /sources/:id/reveal-secret'],
     inputSchema: z.object({

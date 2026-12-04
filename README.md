@@ -112,12 +112,12 @@ The organization is automatically detected from your API key. The result is cach
 #### Sources
 Every `source_id` accepts the source's ID or its slug.
 
-- `hookbase_list_sources` - List webhook sources (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`; each source carries its `connection` summary or null)
-- `hookbase_get_source` - Get source details (secret masked; includes `awaitingSigningSecret` / `verifiesWithoutSecret` / `catalogProvider` / `connection`)
-- `hookbase_create_source` - Create new source; accepts `signing_secret` (required for vendor-issued and public-key providers) and `verify_token` (WhatsApp/Meta), returns `ingestUrl` and the generated `signingSecret` / `verifyToken` once. Pass `catalog_provider` (the catalog entry id, create-only) for vendors whose catalog `hookbaseProvider` is `custom`
-- `hookbase_update_source` - Update source config, including `signing_secret` (null removes it) and `verify_token` (null regenerates it)
+- `hookbase_list_sources` - List webhook sources (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`; each source carries its `verificationMethod` and `connection` summary or null)
+- `hookbase_get_source` - Get source details (secret masked; includes `verificationMethod` / `verificationHeader` / `awaitingSigningSecret` / `verifiesWithoutSecret` / `catalogProvider` / `connection`)
+- `hookbase_create_source` - Create new source; accepts `signing_secret` (required for vendor-issued and public-key providers) and `verify_token` (WhatsApp/Meta), returns `ingestUrl` and the generated `signingSecret` / `verifyToken` once. Pass `catalog_provider` (the catalog entry id, create-only) for vendors whose catalog `hookbaseProvider` is `custom`. `verification_method` (`signature` by default, or `bearer` / `basic` / `header` with `verification_header`) checks a static credential in a header instead of the provider's signature; `signing_secret` is then that credential, generated when omitted
+- `hookbase_update_source` - Update source config, including `signing_secret` (null removes it), `verify_token` (null regenerates it) and `verification_method` / `verification_header` (switching between `signature` and a header method, or into or out of `basic`, needs `signing_secret` in the same call)
 - `hookbase_delete_source` - Delete a source (cascades to its routes, their deliveries, and every event ever ingested through it)
-- `hookbase_rotate_source_secret` - Generate a new signing secret (no grace period - old secret stops working immediately; 400 for built-in-key, public-key, vendor-issued and secret-after-registration providers)
+- `hookbase_rotate_source_secret` - Generate a new signing secret (no grace period - old secret stops working immediately; always allowed for `bearer` / `basic` / `header` sources; otherwise 400 for built-in-key, public-key, vendor-issued and secret-after-registration providers)
 - `hookbase_reveal_source_secret` - Reveal the full stored signing secret
 - `hookbase_get_source_verify_token` - Read a WhatsApp/Meta source's verify token
 - `hookbase_rotate_source_verify_token` - Generate a new WhatsApp/Meta verify token

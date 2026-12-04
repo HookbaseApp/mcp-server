@@ -116,6 +116,13 @@ function pageQuery(options?: PageOptions): string {
 // Sources
 // ============================================================================
 
+// How a source's requests are checked (api migration 0154). 'signature' is the provider's scheme;
+// the others compare signingSecret, used as a static credential, with one request header:
+// bearer: `Authorization: Bearer <secret>`; basic: `Authorization: Basic <secret>` (the secret is
+// stored as base64 of username:password); header: `<verificationHeader>: <secret>`.
+export const SOURCE_VERIFICATION_METHODS = ['signature', 'bearer', 'basic', 'header'] as const;
+export type SourceVerificationMethod = (typeof SOURCE_VERIFICATION_METHODS)[number];
+
 // Live API returns camelCase + real booleans. GET /:id masks the signing secret to
 // hasSigningSecret/signingSecretLast4 and does NOT include event/route counts (only the list does);
 // POST returns the full signingSecret once (null for built-in-key and secret-after-registration
@@ -147,6 +154,10 @@ export interface Source {
   allowedMethods?: string[];
   // Provider-catalog entry id the source was created for (create-only); null when none was given.
   catalogProvider?: string | null;
+  // Always present on API versions with header auth; absent before them (read as 'signature').
+  verificationMethod?: SourceVerificationMethod;
+  // The header a 'header' source reads its token from (lowercase); null for every other method.
+  verificationHeader?: string | null;
   // List and detail only: the provider connection's summary, null when the source isn't connected.
   // Absent on API versions before connected sources.
   connection?: SourceConnectionSummary | null;
@@ -174,6 +185,8 @@ export async function createSource(
     transientMode?: boolean;
     allowedMethods?: string[];
     catalogProvider?: string;
+    verificationMethod?: SourceVerificationMethod;
+    verificationHeader?: string;
   }
 ): Promise<ApiResponse<{ source: Source }>> {
   const body: Record<string, unknown> = {
@@ -188,6 +201,9 @@ export async function createSource(
     allowedMethods: options?.allowedMethods,
     // Left out when undefined (JSON.stringify drops it); the API answers an unknown id with a 400.
     catalogProvider: options?.catalogProvider,
+    // Left out when undefined too, so an API without header auth still takes a plain create.
+    verificationMethod: options?.verificationMethod,
+    verificationHeader: options?.verificationHeader,
   };
 
   if (provider && provider.length > 0) {
@@ -211,6 +227,9 @@ export async function updateSource(
     rateLimitPerMinute?: number;
     transientMode?: boolean;
     allowedMethods?: string[];
+    verificationMethod?: SourceVerificationMethod;
+    // null clears it (only valid when the method is not 'header').
+    verificationHeader?: string | null;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
   // PATCH answers {success: true} only, not the updated source.
@@ -378,7 +397,8 @@ export async function listSourceRecoveryItems(
 // ============================================================================
 
 // Which side produces the credential a source stores; see hookbase_get_provider's description.
-export type ProviderSecretSource = 'provider' | 'operator' | 'public_key' | 'built_in' | 'none';
+// 'either': the vendor issues one and also takes one typed in (handled like 'operator' by the API).
+export type ProviderSecretSource = 'provider' | 'operator' | 'either' | 'public_key' | 'built_in' | 'none';
 
 export interface ProviderSignatureSummary {
   supported: boolean;

@@ -75,6 +75,8 @@ describe('source tools', () => {
     expect(calls()[0].body).toMatchObject({ provider: 'whatsapp', signingSecret: 'app-secret', verifyToken: 'vt_123' });
     expect(result.source).toEqual({
       id: 's1', name: 'WA', slug: 'wa', provider: 'whatsapp',
+      // Absent from this (pre-header-auth) reply, so read as the provider's signature.
+      verificationMethod: 'signature', verificationHeader: null,
       ingestUrl: 'https://api.test.local/ingest/acme/wa',
       signingSecret: 'app-secret', verifyToken: 'vt_123',
       awaitingSigningSecret: false, verifiesWithoutSecret: false,
@@ -136,6 +138,134 @@ describe('source tools', () => {
     }]);
     const result = await tool('hookbase_rotate_source_secret').handler({ source_id: 's1' } as never);
     expect(result).toEqual({ error: 'clerk issues its own signing secret' });
+  });
+
+  describe('header auth (verification_method / verification_header)', () => {
+    it('create sends both fields and says which header carries the generated credential', async () => {
+      const { tool, calls } = await setup([{
+        match: '/sources', method: 'POST',
+        response: () => json({ source: {
+          id: 's4', name: 'Tally', slug: 'tally', provider: 'tally', ingestUrl: 'u', signingSecret: 'gen_token_0123456789abcdef',
+          verificationMethod: 'header', verificationHeader: 'x-webhook-token', awaitingSigningSecret: false, verifiesWithoutSecret: false,
+        } }, 201),
+      }]);
+      const create = tool('hookbase_create_source');
+      const args = { name: 'Tally', slug: 'tally', provider: 'tally', verification_method: 'header', verification_header: 'X-Webhook-Token' };
+      expect(create.inputSchema.safeParse(args).success).toBe(true);
+      const result = await create.handler(args as never) as { message: string; source: Record<string, unknown> };
+      expect(calls()[0].body).toMatchObject({ provider: 'tally', verificationMethod: 'header', verificationHeader: 'X-Webhook-Token' });
+      expect(calls()[0].body).not.toHaveProperty('signingSecret');
+      expect(result.source).toMatchObject({
+        verificationMethod: 'header', verificationHeader: 'x-webhook-token', signingSecret: 'gen_token_0123456789abcdef',
+      });
+      expect(result.message).toContain('"x-webhook-token: <signingSecret>"');
+      expect(result.message).toMatch(/shown only here/);
+    });
+
+    it.each([
+      ['bearer', 'Authorization: Bearer <signingSecret>'],
+      ['basic', 'Authorization: Basic <signingSecret>'],
+    ])('create with %s names the Authorization header', async (method, header) => {
+      const { tool, calls } = await setup([{
+        match: '/sources', method: 'POST',
+        response: () => json({ source: { id: 's5', name: 'S', slug: 's', provider: null, ingestUrl: 'u', signingSecret: 'c2VjcmV0', verificationMethod: method, verificationHeader: null } }, 201),
+      }]);
+      const result = await tool('hookbase_create_source').handler({ name: 'S', slug: 's', verification_method: method, signing_secret: 'user:a-password-of-16+' } as never) as { message: string; source: Record<string, unknown> };
+      expect(calls()[0].body).toMatchObject({ verificationMethod: method, signingSecret: 'user:a-password-of-16+' });
+      expect(calls()[0].body).not.toHaveProperty('verificationHeader');
+      expect(result.message).toContain(header);
+      expect(result.source).toMatchObject({ verificationMethod: method, verificationHeader: null });
+    });
+
+    it('create leaves both fields out unless given, and keeps the plain message for signature sources', async () => {
+      const { tool, calls } = await setup([{
+        match: '/sources', method: 'POST',
+        response: () => json({ source: { id: 's6', name: 'GH', slug: 'gh', provider: 'github', ingestUrl: 'u', signingSecret: 'x', verificationMethod: 'signature', verificationHeader: null } }, 201),
+      }]);
+      const result = await tool('hookbase_create_source').handler({ name: 'GH', slug: 'gh', provider: 'github' } as never) as { message: string };
+      expect(calls()[0].body).not.toHaveProperty('verificationMethod');
+      expect(calls()[0].body).not.toHaveProperty('verificationHeader');
+      expect(result.message).toBe('Source created successfully');
+    });
+
+    it('schemas take only the four methods and a header name of at most 100 characters', async () => {
+      const { tool } = await setup([]);
+      const create = tool('hookbase_create_source').inputSchema;
+      const update = tool('hookbase_update_source').inputSchema;
+      for (const method of ['signature', 'bearer', 'basic', 'header']) {
+        expect(create.safeParse({ name: 'x', slug: 'x', verification_method: method }).success).toBe(true);
+        expect(update.safeParse({ source_id: 's', verification_method: method }).success).toBe(true);
+      }
+      expect(create.safeParse({ name: 'x', slug: 'x', verification_method: 'hmac' }).success).toBe(false);
+      expect(update.safeParse({ source_id: 's', verification_method: 'token' }).success).toBe(false);
+      expect(create.safeParse({ name: 'x', slug: 'x', verification_header: 'x'.repeat(100) }).success).toBe(true);
+      expect(create.safeParse({ name: 'x', slug: 'x', verification_header: 'x'.repeat(101) }).success).toBe(false);
+      expect(update.safeParse({ source_id: 's', verification_header: 'x'.repeat(101) }).success).toBe(false);
+      // null is an update-only value (moving away from "header" drops the name anyway).
+      expect(create.safeParse({ name: 'x', slug: 'x', verification_header: null }).success).toBe(false);
+      expect(update.safeParse({ source_id: 's', verification_method: 'bearer', verification_header: null }).success).toBe(true);
+    });
+
+    it('update forwards the method, header and new credential together', async () => {
+      const { tool, calls } = await setup([{ match: '/sources/s1', method: 'PATCH', response: () => json({ success: true }) }]);
+      const update = tool('hookbase_update_source');
+      const result = await update.handler({
+        source_id: 's1', verification_method: 'header', verification_header: 'X-Token', signing_secret: 'a-token-of-16-chars-or-more',
+      } as never);
+      expect(calls()[0].body).toEqual({ verificationMethod: 'header', verificationHeader: 'X-Token', signingSecret: 'a-token-of-16-chars-or-more' });
+      expect(result).toEqual({ message: 'Source updated successfully' });
+      await update.handler({ source_id: 's1', verification_method: 'bearer', verification_header: null } as never);
+      expect(calls()[1].body).toEqual({ verificationMethod: 'bearer', verificationHeader: null });
+    });
+
+    it('update passes the API\'s 400 for a switch without a credential through', async () => {
+      const error = 'Switching to basic needs the new credential in the same update: send it as signingSecret. The sender must send the same value.';
+      const { tool } = await setup([{ match: '/sources/s1', method: 'PATCH', response: () => json({ error }, 400) }]);
+      const result = await tool('hookbase_update_source').handler({ source_id: 's1', verification_method: 'basic' } as never);
+      expect(result).toEqual({ error });
+    });
+
+    it('get_source and list_sources return both fields, reading an older API\'s source as signature', async () => {
+      const { tool } = await setup([
+        { match: '/sources/hdr', method: 'GET', response: () => json({ source: { id: 's1', name: 'H', slug: 'hdr', provider: 'tally', verificationMethod: 'header', verificationHeader: 'x-webhook-token' } }) },
+        { match: '/sources/old', method: 'GET', response: () => json({ source: { id: 's2', name: 'O', slug: 'old', provider: 'github' } }) },
+        { match: '/sources', method: 'GET', response: () => json({
+          sources: [
+            { id: 's1', name: 'H', slug: 'hdr', provider: 'tally', verificationMethod: 'header', verificationHeader: 'x-webhook-token' },
+            { id: 's3', name: 'B', slug: 'bearer', provider: null, verificationMethod: 'bearer', verificationHeader: null },
+            { id: 's2', name: 'O', slug: 'old', provider: 'github' },
+          ],
+          pagination: { total: 3, page: 1, pageSize: 20 },
+        }) },
+      ]);
+      const hdr = await tool('hookbase_get_source').handler({ source_id: 'hdr' } as never) as { source: Record<string, unknown> };
+      expect(hdr.source).toMatchObject({ verificationMethod: 'header', verificationHeader: 'x-webhook-token' });
+      const old = await tool('hookbase_get_source').handler({ source_id: 'old' } as never) as { source: Record<string, unknown> };
+      expect(old.source).toMatchObject({ verificationMethod: 'signature', verificationHeader: null });
+      const list = await tool('hookbase_list_sources').handler({} as never) as { sources: Array<Record<string, unknown>> };
+      expect(list.sources.map(s => [s.verificationMethod, s.verificationHeader])).toStrictEqual([
+        ['header', 'x-webhook-token'], ['bearer', null], ['signature', null],
+      ]);
+    });
+
+    it('descriptions give an LLM caller the methods, the switch rule and the rotate rule', async () => {
+      const { tool } = await setup([]);
+      const { z } = await import('../src/lib/zod.js');
+      const props = (name: string) => (z.toJSONSchema(tool(name).inputSchema as never, { io: 'input' }) as {
+        properties: Record<string, { description?: string }>;
+      }).properties;
+      const create = props('hookbase_create_source');
+      expect(create.verification_method.description).toMatch(/"Authorization: Bearer <token>"/);
+      expect(create.verification_method.description).toMatch(/returned once as signingSecret/);
+      expect(create.verification_header.description).toMatch(/X-Webhook-Token/);
+      expect(create.signing_secret.description).toMatch(/"either"/);
+      const update = props('hookbase_update_source');
+      expect(update.verification_method.description).toMatch(/needs signing_secret in the same call/);
+      expect(update.verification_method.description).toMatch(/Between "bearer" and "header" the current token is kept/);
+      const rotate = (tool('hookbase_rotate_source_secret') as unknown as { description: string }).description;
+      expect(rotate).toMatch(/"bearer", "basic" or "header"/);
+      expect(rotate).toMatch(/"operator" or "either"/);
+    });
   });
 
   it('pending verification 404 is an error, not an empty success', async () => {
@@ -392,6 +522,24 @@ describe('provider catalog tools', () => {
     expect((result.providers[0].signatureVerification as Record<string, unknown>).secretSource).toBe('provider');
     expect(result.total).toBe(1);
     expect(result.note).toBeUndefined();
+  });
+
+  it('list_providers passes secretSource "either" through, and both catalog tools explain it', async () => {
+    const { tool } = await setup([{
+      match: '/api/catalog/providers', method: 'GET',
+      response: () => json({
+        providers: [{ id: 'tally', name: 'Tally', category: 'forms', hookbaseProvider: 'tally', hasSignatureVerification: true,
+          signatureVerification: { supported: true, kind: 'hmac', secretSource: 'either', secretLabel: 'Signing secret' } }],
+        categories: ['forms'], total: 1,
+      }),
+    }]);
+    const result = await tool('hookbase_list_providers').handler({ search: 'tally' } as never) as { providers: Array<Record<string, unknown>> };
+    expect((result.providers[0].signatureVerification as Record<string, unknown>).secretSource).toBe('either');
+    for (const name of ['hookbase_list_providers', 'hookbase_get_provider']) {
+      const description = (tool(name) as unknown as { description: string }).description;
+      expect(description).toMatch(/"either" — the vendor issues a secret and also accepts one typed in/);
+      expect(description).toMatch(/verification_method/);
+    }
   });
 
   it('list_providers notes when an older API omits the signature summary', async () => {
