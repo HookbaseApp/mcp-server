@@ -163,7 +163,7 @@ export const deliveryTools = [
         'placeholders at its maskedPaths: put real values there, or leave this out to replay the stored original.',
       ),
       destination_override: z.string().optional().describe(
-        'Destination id or slug to send the replay to instead of the route\'s normal destination. Must belong to the same organization.',
+        'Destination id or slug to send the replay to instead of the route\'s normal destination. Must belong to the same organization, and can\'t be a shadow destination (400 SHADOW_DESTINATION_NOT_ALLOWED): a replay sends the stored payload unscrubbed.',
       ),
       transform_override: z.object({
         code: z.string().describe('The new transform code (JSONata or JavaScript). Max 64KB.'),
@@ -267,7 +267,7 @@ export const deliveryTools = [
     inputSchema: z.object({
       fingerprint: z.string().describe('The cluster fingerprint hash returned by hookbase_list_delivery_clusters'),
       destination_override: z.string().optional().describe(
-        'Destination id or slug to send the replays to instead of each route\'s normal destination. Must belong to the same organization.',
+        'Destination id or slug to send the replays to instead of each route\'s normal destination. Must belong to the same organization, and can\'t be a shadow destination (400 SHADOW_DESTINATION_NOT_ALLOWED): a replay sends the stored payload unscrubbed.',
       ),
       transform_override: z.object({
         code: z.string().describe('The new transform code (JSONata or JavaScript). Max 64KB.'),

@@ -4,7 +4,7 @@
 
 import { z, boundedRecord, MAX_COLLECTION, pageInputs, PAGED_LIST_NOTE } from '../lib/zod.js';
 import * as api from '../lib/api.js';
-import { DESTINATION_TYPES, type DestinationType } from '../lib/api.js';
+import { DESTINATION_PURPOSES, DESTINATION_TYPES, type DestinationPurpose, type DestinationType } from '../lib/api.js';
 
 // Mirrors the API's throttle sub-schema (createDestinationSchema in api/src/routes/destinations.ts):
 // rateLimit+rateUnit are required when mode is 'rate', maxConcurrency is required when mode is
@@ -42,10 +42,22 @@ const CONFIG_DESCRIPTION = 'Configuration object for non-http types; its shape d
   + 'application\'s endpoints; default all), allowUnverifiedSources? (default false: events whose sender the source '
   + 'did not verify are refused with 403; true lets anyone who can reach the source publish to your endpoints)}.';
 
+// The URL rule a shadow destination's url follows, on create and update (api utils/shadowApi.ts).
+const SHADOW_URL_RULE = 'an external URL, which passes the same checks as any destination URL, or one of the '
+  + 'organization\'s tunnels: its tunnelUrl, https://api.hookbase.app/t/<subdomain>, optionally followed by a path. '
+  + 'Any other Hookbase URL is refused (SHADOW_URL_REFUSED), and so is a tunnel the organization doesn\'t have '
+  + '(SHADOW_TUNNEL_NOT_FOUND)';
+
+const PURPOSE_DESCRIPTION = '"live" (the default): routes to it deliver every matching event, with retries. '
+  + '"shadow" (Pro and Business): a destination for a developer\'s tunnel or a preview deployment. Routes to it send '
+  + 'sampled copies of production events with personal data always replaced by realistic fakes, each sent once with no '
+  + 'retries, and never as deliveries. It must be type http, with no static IP, and its url must be '
+  + SHADOW_URL_RULE + '. Fixed at creation: a destination\'s purpose never changes.';
+
 export const destinationTools = [
   {
     name: 'hookbase_list_destinations',
-    description: 'List webhook destinations in the organization. A destination is where routes forward webhooks: an HTTP endpoint, a queue or event bus, a storage sink, or a bridge that publishes the payload as an outbound event — it receives nothing until hookbase_create_route connects a source to it. Returns summary fields including routeCount and success/failure counts; use hookbase_get_destination for one destination\'s full configuration including auth and throttle settings. ' + PAGED_LIST_NOTE,
+    description: 'List webhook destinations in the organization. A destination is where routes forward webhooks: an HTTP endpoint, a queue or event bus, a storage sink, or a bridge that publishes the payload as an outbound event — it receives nothing until hookbase_create_route connects a source to it. Returns summary fields including purpose (live, or shadow for a destination that only receives sampled, scrubbed copies), routeCount and success/failure counts; use hookbase_get_destination for one destination\'s full configuration including auth and throttle settings. ' + PAGED_LIST_NOTE,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /destinations'],
     inputSchema: z.object({ ...pageInputs }).strict(),
@@ -65,6 +77,8 @@ export const destinationTools = [
           authType: d.authType,
           // Only a bridge's config is useful here (no secrets); others need hookbase_get_destination.
           ...(d.type === 'bridge' ? { config: d.config ?? null } : {}),
+          // Every destination was live before shadow traffic, so an API without the field means live.
+          purpose: d.purpose ?? 'live',
           isActive: d.isActive,
           // fn_dest_list exposes routeCount + success/failure counts; there is no total delivery count.
           routeCount: d.routeCount ?? 0,
@@ -78,7 +92,7 @@ export const destinationTools = [
   },
   {
     name: 'hookbase_get_destination',
-    description: 'Get full configuration for a single destination, including its URL or type-specific config, auth settings, and throttle limits. hasSigningSecret says whether an http destination signs its deliveries (webhook-signature header); the secret itself is never returned here — use hookbase_reveal_destination_secret. Use hookbase_list_destinations first to find the destination_id, and hookbase_test_destination afterward to verify it is actually reachable.',
+    description: 'Get full configuration for a single destination, including its URL or type-specific config, auth settings, throttle limits, and purpose (live, or shadow: its routes send sampled, scrubbed copies instead of deliveries). hasSigningSecret says whether an http destination signs its deliveries (webhook-signature header); the secret itself is never returned here — use hookbase_reveal_destination_secret. Use hookbase_list_destinations first to find the destination_id, and hookbase_test_destination afterward to verify it is actually reachable.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /destinations/:id'],
     inputSchema: z.object({
@@ -113,6 +127,7 @@ export const destinationTools = [
           },
           mockMode: d.mockEnabled,
           isActive: d.isActive,
+          purpose: d.purpose ?? 'live',
           config: d.config || null,
           fieldMapping: d.fieldMapping || null,
           createdAt: d.createdAt,
@@ -122,7 +137,7 @@ export const destinationTools = [
   },
   {
     name: 'hookbase_create_destination',
-    description: 'Create a new webhook destination that webhooks can be forwarded to. Types: "http" (the default) sends an HTTP request; queues and event buses (sqs, eventbridge, servicebus, pubsub, oci_queue) publish a message; storage sinks (s3, r2, gcs, azure_blob) batch events before writing them out; "bridge" publishes the payload as a Hookbase outbound event to your webhook endpoints subscribed to its event type. A destination alone receives nothing — use hookbase_create_route afterward to connect a source to it before any webhooks are actually delivered here. For type "http", url is required; for every other type, config is required and its shape depends on type. A bridge takes no url, headers, auth or static IP, and creating or changing one (or routing into one) needs the events:send permission. An http destination signs every delivery: the reply carries its signingSecret, shown only here, so save it — receivers verify each delivery\'s webhook-signature header with it (hookbase_reveal_destination_secret can read it later). Every other type returns signingSecret null. Use hookbase_test_destination after creating an http or bridge destination to check it before wiring up a route.',
+    description: 'Create a new webhook destination that webhooks can be forwarded to. Types: "http" (the default) sends an HTTP request; queues and event buses (sqs, eventbridge, servicebus, pubsub, oci_queue) publish a message; storage sinks (s3, r2, gcs, azure_blob) batch events before writing them out; "bridge" publishes the payload as a Hookbase outbound event to your webhook endpoints subscribed to its event type. A destination alone receives nothing — use hookbase_create_route afterward to connect a source to it before any webhooks are actually delivered here. For type "http", url is required; for every other type, config is required and its shape depends on type. A bridge takes no url, headers, auth or static IP, and creating or changing one (or routing into one) needs the events:send permission. An http destination signs every delivery: the reply carries its signingSecret, shown only here, so save it — receivers verify each delivery\'s webhook-signature header with it (hookbase_reveal_destination_secret can read it later). Every other type returns signingSecret null. purpose "shadow" (Pro and Business; 403 FEATURE_DISABLED otherwise) makes a shadow destination, for new code on a tunnel or a preview deployment: its routes send it sampled copies of production events, with personal data always replaced by realistic fakes, instead of deliveries, and production delivery is unchanged. A shadow destination is type http (SHADOW_DESTINATION_HTTP_ONLY), has no static IP (SHADOW_STATIC_IP_UNSUPPORTED), and its url is ' + SHADOW_URL_RULE + '. Copies are signed with the shadow destination\'s own signingSecret and carry X-Hookbase-Shadow: 1 and a webhook-id starting with shd_. A destination\'s purpose never changes. Use hookbase_test_destination after creating an http or bridge destination to check it before wiring up a route.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /destinations'],
     inputSchema: z.object({
@@ -145,6 +160,7 @@ export const destinationTools = [
       use_static_ip: z.boolean().optional().describe('Enable static IP delivery (Pro and Business plans)'),
       batch_size: z.number().optional().describe('Number of events to accumulate before flushing to warehouse (warehouse destinations only)'),
       batch_window_seconds: z.number().optional().describe('Max seconds to wait before flushing a batch to warehouse (warehouse destinations only)'),
+      purpose: z.enum(DESTINATION_PURPOSES).optional().describe(PURPOSE_DESCRIPTION),
     }).strict(),
     handler: async (args: {
       name: string;
@@ -167,6 +183,7 @@ export const destinationTools = [
       use_static_ip?: boolean;
       batch_size?: number;
       batch_window_seconds?: number;
+      purpose?: DestinationPurpose;
     }) => {
       const result = await api.createDestination({
         name: args.name,
@@ -183,22 +200,30 @@ export const destinationTools = [
         useStaticIp: args.use_static_ip,
         batchSize: args.batch_size,
         batchWindowSeconds: args.batch_window_seconds,
+        purpose: args.purpose,
       });
       if (result.error) {
-        return { error: result.error };
+        // With code, so a shadow refusal (SHADOW_URL_REFUSED, FEATURE_DISABLED...) is machine-readable.
+        return api.toolError(result);
       }
       const d = result.data?.destination;
       const signingSecret = d?.signingSecret ?? null;
+      const purpose = d?.purpose ?? 'live';
+      let message = signingSecret
+        ? 'Destination created successfully. Save signingSecret now: it is shown only in this reply. Receivers verify each delivery\'s webhook-signature header with it; hookbase_reveal_destination_secret can read it later.'
+        : 'Destination created successfully';
+      if (d && purpose === 'shadow') {
+        message += ' It is a shadow destination: route a source to it with hookbase_create_route (sample_rate sets the share of events copied), and read each copy\'s outcome with hookbase_list_shadow_deliveries.';
+      }
       return {
-        message: signingSecret
-          ? 'Destination created successfully. Save signingSecret now: it is shown only in this reply. Receivers verify each delivery\'s webhook-signature header with it; hookbase_reveal_destination_secret can read it later.'
-          : 'Destination created successfully',
+        message,
         destination: d ? {
           id: d.id,
           name: d.name,
           slug: d.slug,
           type: d.type,
           url: d.url,
+          purpose,
           hasSigningSecret: d.hasSigningSecret ?? false,
           // http only; null for every other type.
           signingSecret,
@@ -208,13 +233,13 @@ export const destinationTools = [
   },
   {
     name: 'hookbase_update_destination',
-    description: 'Update an existing destination\'s configuration — connection details, auth, throttle limits, or type-specific config. A destination\'s type cannot be changed. Only the fields you provide are changed; omitted fields keep their current value, except config, which replaces the stored config whole (to keep a queue or storage secret, send back the masked "••••" value get_destination returned and the stored one is kept). Any change to a bridge destination needs the events:send permission. Changes take effect on the next delivery attempt through this destination, including deliveries already queued or retrying. Set is_active=false to pause all deliveries through this destination without deleting it or the routes pointing at it. To change the signing secret use hookbase_rotate_destination_secret. Returns only a confirmation — call hookbase_get_destination to read the result.',
+    description: 'Update an existing destination\'s configuration — connection details, auth, throttle limits, or type-specific config. A destination\'s type and purpose (live or shadow) cannot be changed: create a new destination instead. A shadow destination can\'t take a static IP (SHADOW_STATIC_IP_UNSUPPORTED). Only the fields you provide are changed; omitted fields keep their current value, except config, which replaces the stored config whole (to keep a queue or storage secret, send back the masked "••••" value get_destination returned and the stored one is kept). Any change to a bridge destination needs the events:send permission. Changes take effect on the next delivery attempt through this destination, including deliveries already queued or retrying. Set is_active=false to pause all deliveries through this destination without deleting it or the routes pointing at it. To change the signing secret use hookbase_rotate_destination_secret. Returns only a confirmation — call hookbase_get_destination to read the result.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     routes: ['PATCH /destinations/:id'],
     inputSchema: z.object({
       destination_id: z.string().describe('The ID of the destination to update'),
       name: z.string().optional().describe('New display name'),
-      url: z.string().optional().describe('New URL (for http type destinations)'),
+      url: z.string().optional().describe('New URL (for http type destinations). For a shadow destination: ' + SHADOW_URL_RULE + '.'),
       method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']).optional().describe('HTTP method'),
       headers: boundedRecord(z.string()).optional().describe('Custom headers'),
       auth_type: z.enum(['none', 'basic', 'bearer', 'api_key', 'custom_header']).optional().describe('Authentication type'),
@@ -273,7 +298,7 @@ export const destinationTools = [
         batchWindowSeconds: args.batch_window_seconds,
       });
       if (result.error) {
-        return { error: result.error };
+        return api.toolError(result);
       }
       // PATCH answers {success: true} only; there is no destination object to echo.
       return { message: 'Destination updated successfully' };

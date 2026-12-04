@@ -463,6 +463,12 @@ export const DESTINATION_TYPES = [
 ] as const;
 export type DestinationType = typeof DESTINATION_TYPES[number];
 
+// Shadow traffic (API migration 0153): a destination is live (the default) or shadow, fixed at
+// creation. A route's mode is its destination's purpose. Absent on API versions before shadow
+// traffic, where every destination is live.
+export const DESTINATION_PURPOSES = ['live', 'shadow'] as const;
+export type DestinationPurpose = typeof DESTINATION_PURPOSES[number];
+
 export interface Destination {
   id: string;
   name: string;
@@ -491,6 +497,8 @@ export interface Destination {
   hasSigningSecret?: boolean;
   // POST response only: the http signing secret, shown this once (null for every other type).
   signingSecret?: string | null;
+  // 'live' or 'shadow'; list, GET and POST. Never changes after creation.
+  purpose?: DestinationPurpose;
   createdAt?: string;
 }
 
@@ -529,6 +537,7 @@ export async function createDestination(data: {
   useStaticIp?: boolean;
   batchSize?: number;
   batchWindowSeconds?: number;
+  purpose?: DestinationPurpose;
 }): Promise<ApiResponse<{ destination: Destination }>> {
   const slug = data.slug || data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const destType = data.type || 'http';
@@ -549,6 +558,8 @@ export async function createDestination(data: {
     useStaticIp: data.useStaticIp,
     batchSize: data.batchSize,
     batchWindowSeconds: data.batchWindowSeconds,
+    // Left out when undefined: the API then creates a live destination.
+    purpose: data.purpose,
   });
 }
 
@@ -571,7 +582,8 @@ export async function updateDestination(
     batchWindowSeconds?: number;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  // PATCH answers {success: true} only, not the updated destination.
+  // PATCH answers {success: true} only, not the updated destination. purpose is never sent: it
+  // can't change (409 PURPOSE_IMMUTABLE).
   return request<{ success: boolean }>('PATCH', orgPath(`/destinations/${destId}`), data);
 }
 
@@ -653,6 +665,10 @@ export interface Route {
   /** Held deliveries on this route, counted to 10,000 (heldCountCapped: more). GET /routes/:id only. */
   heldCount?: number;
   heldCountCapped?: boolean;
+  /** Read-only: the destination's purpose. List, GET and POST; absent before shadow traffic. */
+  mode?: DestinationPurpose;
+  /** A shadow route's share of matching events copied (0.0001..1); null for a live route. */
+  sampleRate?: number | null;
   createdAt?: string;
 }
 
@@ -681,6 +697,8 @@ export async function createRoute(data: {
   priority?: number;
   isActive?: boolean;
   holdOnCircuitOpen?: boolean;
+  sampleRate?: number;
+  mode?: DestinationPurpose;
 }): Promise<ApiResponse<{ route: Route }>> {
   return request<{ route: Route }>('POST', orgPath('/routes'), {
     name: data.name,
@@ -694,6 +712,10 @@ export async function createRoute(data: {
     isActive: data.isActive ?? true,
     // Left out when undefined (JSON.stringify drops it); the API rejects null.
     holdOnCircuitOpen: data.holdOnCircuitOpen,
+    // Both left out when undefined. A live route refuses any sampleRate (SAMPLE_RATE_NOT_ALLOWED);
+    // mode only asserts the destination's purpose (ROUTE_MODE_MISMATCH when it differs).
+    sampleRate: data.sampleRate,
+    mode: data.mode,
   });
 }
 
@@ -708,6 +730,7 @@ export async function updateRoute(
     priority?: number;
     isActive?: boolean;
     holdOnCircuitOpen?: boolean;
+    sampleRate?: number;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
   // PATCH answers {success: true} only, not the updated route.
@@ -716,6 +739,43 @@ export async function updateRoute(
 
 export async function deleteRoute(routeId: string): Promise<ApiResponse<{ success: boolean }>> {
   return request<{ success: boolean }>('DELETE', orgPath(`/routes/${routeId}`));
+}
+
+// One sampled copy to a shadow route's destination (GET /routes/:id/shadow-deliveries). Copies
+// never create deliveries rows, so this log is the only record of them. reason is null for a copy
+// that was delivered or is still sending; responseExcerpt is up to 2 KB of the receiver's body.
+export interface ShadowDelivery {
+  id: string;
+  eventId: string;
+  routeId: string;
+  destinationId: string;
+  // sending | delivered | failed | skipped, or unknown: a copy still sending an hour after its claim.
+  status: string;
+  reason: string | null;
+  statusCode: number | null;
+  latencyMs: number | null;
+  error: string | null;
+  responseExcerpt: string | null;
+  scrubbedValues: number | null;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+// Newest first, keyset-paged: nextCursor is null on the last page. limit 1..100 (default 50); the
+// API clamps an out-of-range integer and answers a non-integer, or a cursor it didn't issue, with 400.
+export async function listShadowDeliveries(
+  routeId: string,
+  options?: { limit?: number; cursor?: string },
+): Promise<ApiResponse<{ shadowDeliveries: ShadowDelivery[]; nextCursor: string | null }>> {
+  const params = new URLSearchParams();
+  if (options?.limit !== undefined) params.set('limit', String(options.limit));
+  if (options?.cursor) params.set('cursor', options.cursor);
+  const qs = params.toString();
+  // The id is encoded so it stays one path segment.
+  return request<{ shadowDeliveries: ShadowDelivery[]; nextCursor: string | null }>(
+    'GET',
+    orgPath(`/routes/${encodeURIComponent(routeId)}/shadow-deliveries${qs ? `?${qs}` : ''}`),
+  );
 }
 
 // ============================================================================
