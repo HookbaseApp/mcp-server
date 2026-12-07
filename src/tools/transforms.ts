@@ -114,7 +114,7 @@ export const transformTools = [
   },
   {
     name: 'hookbase_delete_transform',
-    description: 'Delete a transform. Any route or subscription referencing it has the reference cleared (set to null) rather than being blocked — delivery continues, minus the transform step.',
+    description: 'Delete a transform. Refused (409, code RESOURCE_IN_USE) while any route or outbound subscription uses it; the error says how many of each. Point them at another transform (or none), or delete them, first.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['DELETE /transforms/:id'],
     inputSchema: z.object({
@@ -122,7 +122,7 @@ export const transformTools = [
     }).strict(),
     handler: async (args: { transform_id: string }) => {
       const result = await api.deleteTransform(args.transform_id);
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Transform deleted' };
     },
   },

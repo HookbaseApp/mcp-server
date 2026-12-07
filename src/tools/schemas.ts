@@ -84,7 +84,7 @@ export const schemaTools = [
   },
   {
     name: 'hookbase_delete_schema',
-    description: 'Delete a schema. Not blocked if a route still references it — the route\'s schema_id is cleared (set null), silently disabling its payload validation.',
+    description: 'Delete a schema. Refused (409, code RESOURCE_IN_USE) while any route uses it; the error says how many. Give those routes another schema (or none) with hookbase_update_route, or delete them, first.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['DELETE /schemas/:id'],
     inputSchema: z.object({
@@ -92,7 +92,7 @@ export const schemaTools = [
     }).strict(),
     handler: async (args: { schema_id: string }) => {
       const result = await api.deleteSchema(args.schema_id);
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Schema deleted' };
     },
   },
