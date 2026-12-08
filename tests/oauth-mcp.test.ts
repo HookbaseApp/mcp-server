@@ -138,6 +138,59 @@ describe('OAuth /mcp sessions', () => {
     expect(binding.calls).toHaveLength(0);
   });
 
+  describe('secret rotation (delete for OAuth connections)', () => {
+    const rotations: [string, Record<string, unknown>][] = [
+      ['hookbase_rotate_source_secret', { source_id: 'src_1' }],
+      ['hookbase_rotate_source_verify_token', { source_id: 'src_1' }],
+      ['hookbase_rotate_destination_secret', { destination_id: 'dst_1' }],
+      ['hookbase_rotate_endpoint_secret', { endpoint_id: 'ep_1' }],
+      ['hookbase_rotate_operational_webhook_secret', { application_id: 'app_1', webhook_id: 'ow_1' }],
+    ];
+    const listed = async (scopes: string[]) => {
+      const { env } = envWith(api());
+      const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, rpc('tools/list')), env, ctxFor(scopes));
+      return ((await res.json()).result.tools as { name: string }[]).map((t) => t.name);
+    };
+
+    it('hides the rotate tools from a write grant and lists them for a delete grant', async () => {
+      const write = await listed(['read', 'write']);
+      const all = await listed(['read', 'write', 'delete']);
+      for (const [name] of rotations) {
+        expect(write, name).not.toContain(name);
+        expect(all, name).toContain(name);
+      }
+      // Revealing a secret stays a write action.
+      expect(write).toContain('hookbase_reveal_source_secret');
+    });
+
+    it('refuses a rotation on a write grant with 403 insufficient_scope naming delete', async () => {
+      for (const [name, args] of rotations) {
+        const binding = api();
+        const { env } = envWith(binding);
+        const res = await handleOAuthMcp(call(name, args), env, ctxFor(['read', 'write']));
+        expect(res.status, name).toBe(403);
+        const challenge = res.headers.get('WWW-Authenticate') ?? '';
+        expect(challenge).toContain('error="insufficient_scope"');
+        expect(challenge).toContain('scope="read write delete"');
+        const body = await res.json();
+        expect(body.error).toBe('insufficient_scope');
+        expect(body.error_description).toContain('delete');
+        expect(binding.calls).toHaveLength(0);
+      }
+    });
+
+    it('runs a rotation on a delete grant', async () => {
+      const binding = scriptedBinding(() => json({ secret: 'whsec_new' }));
+      const { env } = envWith(binding);
+      const res = await handleOAuthMcp(call('hookbase_rotate_source_secret', { source_id: 'src_1' }), env, ctxFor(['read', 'write', 'delete']));
+      expect(res.status).toBe(200);
+      expect((await res.json()).result.isError).toBeFalsy();
+      expect(binding.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+        'POST https://api.hookbase.app/api/organizations/org-1/sources/src_1/rotate-secret',
+      ]);
+    });
+  });
+
   it('names every scope a delete tool needs', async () => {
     const { env } = envWith(api());
     const res = await handleOAuthMcp(call('hookbase_delete_source', { source_id: 'src_1' }), env, ctxFor(['read', 'write']));

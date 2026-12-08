@@ -222,11 +222,14 @@ describe('OAuth sign-in in workerd', () => {
     const writeTools: string[] = (await (await mcp(write.tokens.access_token, 'tools/list')).json<any>()).result.tools.map((t: any) => t.name);
     expect(writeTools).toContain('hookbase_create_source');
     expect(writeTools).not.toContain('hookbase_delete_source');
+    // Rotating a secret needs delete on an OAuth connection.
+    expect(writeTools).not.toContain('hookbase_rotate_source_secret');
     expect(write.tokens.scope).toBe('read write');
 
     const all = await signedIn(['read', 'write', 'delete']);
     const allTools: string[] = (await (await mcp(all.tokens.access_token, 'tools/list')).json<any>()).result.tools.map((t: any) => t.name);
     expect(allTools).toContain('hookbase_delete_source');
+    expect(allTools).toContain('hookbase_rotate_source_secret');
     // Credential management is never offered to an OAuth connection.
     expect(allTools).not.toContain('hookbase_delete_api_key');
     expect(allTools).not.toContain('hookbase_create_api_key');

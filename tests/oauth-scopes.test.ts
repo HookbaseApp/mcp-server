@@ -48,6 +48,24 @@ describe('OAuth tool scope levels', () => {
     });
   });
 
+  // OAuth connections need `delete` to replace a secret; a write grant can still reveal one.
+  it('puts every secret rotation at delete', () => {
+    const rotations = allTools
+      .filter((t) => t.routes.some((r) => /^POST \/.*\/(rotate|regenerate|reissue)[-a-z]*$/.test(r)))
+      .map((t) => t.name)
+      .sort();
+    expect(rotations).toEqual([
+      'hookbase_rotate_destination_secret',
+      'hookbase_rotate_endpoint_secret',
+      'hookbase_rotate_operational_webhook_secret',
+      'hookbase_rotate_source_secret',
+      'hookbase_rotate_source_verify_token',
+    ]);
+    for (const name of rotations) expect(TOOL_SCOPE_LEVELS[name], name).toBe('delete');
+    expect(TOOL_SCOPE_LEVELS.hookbase_reveal_source_secret).toBe('write');
+    expect(TOOL_SCOPE_LEVELS.hookbase_get_source_verify_token).toBe('write');
+  });
+
   it('is exported from ./catalog for the API to pin', () => {
     expect(CATALOG_LEVELS).toBe(TOOL_SCOPE_LEVELS);
     expect(Object.isFrozen(CATALOG_LEVELS)).toBe(true);
