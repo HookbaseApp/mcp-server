@@ -105,7 +105,7 @@ export const filterTools = [
   },
   {
     name: 'hookbase_delete_filter',
-    description: 'Delete a filter. Routes referencing it will have the reference cleared.',
+    description: 'Delete a filter. Refused (409, code RESOURCE_IN_USE) while any route uses it; the error says how many. Give those routes another filter (or none) with hookbase_update_route, or delete them, first.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['DELETE /filters/:id'],
     inputSchema: z.object({
@@ -113,7 +113,7 @@ export const filterTools = [
     }).strict(),
     handler: async (args: { filter_id: string }) => {
       const result = await api.deleteFilter(args.filter_id);
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Filter deleted' };
     },
   },
