@@ -59,9 +59,6 @@ export async function handleOAuthMcp(request: Request, env: Env, ctx: OAuthConte
     });
   }
 
-  const limited = await checkMcpRateLimits(env, { connectionId: props.connectionId, orgId: props.orgId });
-  if (limited) return limited;
-
   const oauth: OAuthHelpers | undefined = env.OAUTH_PROVIDER;
   const grantId = libraryTokenIds(auth.token)?.grantId ?? null;
   const connection: OAuthProps = props;
@@ -76,6 +73,8 @@ export async function handleOAuthMcp(request: Request, env: Env, ctx: OAuthConte
       orgSlug: connection.orgSlug,
     },
     fetchFor: (routes) => gateway.toolFetch({ routes, orgId: connection.orgId }),
+    // The limiters are charged per message, once the body is parsed and before any of it runs.
+    admit: (messages) => checkMcpRateLimits(env, { connectionId: connection.connectionId, orgId: connection.orgId }, undefined, messages),
     scopes: auth.scope,
     challengeStyle: scopeChallengeStyle(env),
     insufficientScope: (scopes, description) => insufficientScope(auth, scopes, description),

@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { handleOAuthMcp } from '../src/oauth/mcp.js';
+import { MAX_OAUTH_BATCH } from '../src/http/handler.js';
+import worker from '../src/worker.js';
 import { allTools } from '../src/tools/index.js';
 import { TOOL_SCOPE_LEVELS } from '../src/oauth/scopes.js';
 import type { Env, OAuthProps } from '../src/oauth/env.js';
@@ -186,6 +188,70 @@ describe('OAuth /mcp sessions', () => {
 
     const orgLimited = envWith(api(), { MCP_CONNECTION_LIMITER: limiter(true), MCP_ORG_LIMITER: limiter(false) });
     expect((await handleOAuthMcp(call('hookbase_list_sources'), orgLimited.env, ctxFor(['read']))).status).toBe(429);
+  });
+
+  describe('JSON-RPC batches', () => {
+    const listSources = (id: number) => rpc('tools/call', { name: 'hookbase_list_sources', arguments: {} }, id);
+    const batch = (n: number) => mcpPost(`${ISSUER}/mcp`, Array.from({ length: n }, (_, i) => listSources(i + 1)));
+
+    it(`refuses a batch over ${MAX_OAUTH_BATCH} messages whole: 400, nothing charged or sent`, async () => {
+      const connection = limiter(true);
+      const org = limiter(true);
+      const binding = api();
+      const { env } = envWith(binding, { MCP_CONNECTION_LIMITER: connection, MCP_ORG_LIMITER: org });
+      for (const n of [MAX_OAUTH_BATCH + 1, 500]) {
+        const res = await handleOAuthMcp(batch(n), env, ctxFor(['read']));
+        expect(res.status).toBe(400);
+        const body = await res.json();
+        expect(Array.isArray(body)).toBe(false);
+        expect(body.error.code).toBe(-32600);
+      }
+      expect(binding.calls).toHaveLength(0);
+      expect(connection.keys).toHaveLength(0);
+      expect(org.keys).toHaveLength(0);
+    });
+
+    it('charges both limiters once per message', async () => {
+      const connection = limiter(true);
+      const org = limiter(true);
+      const binding = api();
+      const { env } = envWith(binding, { MCP_CONNECTION_LIMITER: connection, MCP_ORG_LIMITER: org });
+      const res = await handleOAuthMcp(batch(MAX_OAUTH_BATCH), env, ctxFor(['read']));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toHaveLength(MAX_OAUTH_BATCH);
+      expect(connection.keys).toEqual(Array(MAX_OAUTH_BATCH).fill('connection:conn-1'));
+      expect(org.keys).toEqual(Array(MAX_OAUTH_BATCH).fill('org:org-1'));
+      expect(binding.calls).toHaveLength(MAX_OAUTH_BATCH);
+
+      // A single message, and a batch of notifications, are charged too.
+      await handleOAuthMcp(call('hookbase_list_sources'), env, ctxFor(['read']));
+      expect(connection.keys).toHaveLength(MAX_OAUTH_BATCH + 1);
+      const notifications = [{ jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', method: 'notifications/initialized' }];
+      expect((await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, notifications), env, ctxFor(['read']))).status).toBe(202);
+      expect(org.keys).toHaveLength(MAX_OAUTH_BATCH + 3);
+    });
+
+    it('dispatches nothing when any charge is refused', async () => {
+      // Allows nine charges, then refuses: the tenth message's charge fails.
+      let charges = 0;
+      const nineThenNo = { keys: [] as string[], async limit({ key }: { key: string }) { this.keys.push(key); return { success: ++charges <= 9 }; } };
+      const binding = api();
+      const { env } = envWith(binding, { MCP_CONNECTION_LIMITER: nineThenNo, MCP_ORG_LIMITER: limiter(true) });
+      const res = await handleOAuthMcp(batch(MAX_OAUTH_BATCH), env, ctxFor(['read']));
+      expect(res.status).toBe(429);
+      expect(res.headers.get('Retry-After')).toBe('60');
+      expect(binding.calls).toHaveLength(0);
+    });
+
+    it('leaves API-key sessions as they were: no cap, no limiter', async () => {
+      const connection = limiter(false);
+      const env = oauthEnv({ OAUTH_ENABLED: 'false', MCP_CONNECTION_LIMITER: connection, MCP_ORG_LIMITER: connection });
+      const pings = Array.from({ length: 50 }, (_, i) => rpc('ping', undefined, i + 1));
+      const res = await worker.fetch(mcpPost(`${ISSUER}/mcp`, pings, { Authorization: 'Bearer whr_batch_test_key' }), env, {});
+      expect(res.status).toBe(200);
+      expect(await res.json()).toHaveLength(50);
+      expect(connection.keys).toHaveLength(0);
+    });
   });
 
   it('refuses props that are not a Hookbase connection', async () => {

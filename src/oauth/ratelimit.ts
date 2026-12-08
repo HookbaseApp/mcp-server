@@ -33,17 +33,21 @@ async function allowed(limiter: RateLimiter | undefined, key: string): Promise<b
 }
 
 /**
- * Per connection (300/min) and per organization (1000/min), checked together. Returns the 429 to
+ * Per connection (300/min) and per organization (1000/min), checked together and charged `cost`
+ * times each: once per JSON-RPC message, so a batch counts as what it is. Returns the 429 to
  * send, or null to go on.
  */
 export async function checkMcpRateLimits(
   env: Env,
   ids: { connectionId: string; orgId: string },
   extraHeaders?: Record<string, string>,
+  cost = 1,
 ): Promise<Response | null> {
+  const charge = (limiter: RateLimiter | undefined, key: string) =>
+    Promise.all(Array.from({ length: cost }, () => allowed(limiter, key))).then((results) => results.every(Boolean));
   const [connectionOk, orgOk] = await Promise.all([
-    allowed(env.MCP_CONNECTION_LIMITER, `connection:${ids.connectionId}`),
-    allowed(env.MCP_ORG_LIMITER, `org:${ids.orgId}`),
+    charge(env.MCP_CONNECTION_LIMITER, `connection:${ids.connectionId}`),
+    charge(env.MCP_ORG_LIMITER, `org:${ids.orgId}`),
   ]);
   if (!connectionOk) return tooManyRequests('Too many requests on this connection. Retry after a minute.', extraHeaders);
   if (!orgOk) return tooManyRequests('Too many requests for this organization. Retry after a minute.', extraHeaders);

@@ -52,6 +52,12 @@ const CORS_HEADERS: Record<string, string> = {
 // JSON-RPC 2.0 error codes.
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;
+
+/**
+ * The most messages an OAuth session may send in one JSON-RPC batch. Each is charged to the rate
+ * limits on its own, and a larger batch is refused whole. API-key sessions are not capped.
+ */
+export const MAX_OAUTH_BATCH = 10;
 const METHOD_NOT_FOUND = -32601;
 const INVALID_PARAMS = -32602;
 
@@ -152,6 +158,11 @@ export interface OAuthSession {
    * `routes`: the tool's declared routes, or RESOURCE_ROUTES.
    */
   fetchFor(routes: readonly string[]): Fetch;
+  /**
+   * Charges the rate limits for `messages` JSON-RPC messages; the 429 to send when refused, else
+   * null. Called once per request, before anything in it runs.
+   */
+  admit(messages: number): Promise<Response | null>;
   /** The scopes the access token carries. */
   scopes: readonly string[];
   /** How a call outside the grant is refused. */
@@ -412,6 +423,13 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       if (body.length === 0) {
         return jsonResponse(rpcError(null, INVALID_REQUEST, 'Empty batch'), 400);
       }
+      if (session.kind === 'oauth' && body.length > MAX_OAUTH_BATCH) {
+        return jsonResponse(rpcError(null, INVALID_REQUEST, `A batch may hold at most ${MAX_OAUTH_BATCH} messages`), 400);
+      }
+      if (session.kind === 'oauth') {
+        const refused = await session.admit(body.length);
+        if (refused) return refused;
+      }
       const responses = (
         await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, session)))
       ).filter((r): r is object => r !== null);
@@ -419,6 +437,10 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
     }
 
+    if (session.kind === 'oauth') {
+      const refused = await session.admit(1);
+      if (refused) return refused;
+    }
     const response = await dispatch(body as JsonRpcRequest, session);
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
