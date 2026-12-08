@@ -7,7 +7,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { allTools, runWithConfig, parseToolArgs, type HookbaseTool } from '../src/catalog.js';
-import { sseMessages, type SseMessage } from '../src/lib/sse.js';
+import { sseMessages, SseLimitError, MAX_SSE_LENGTH, type SseMessage } from '../src/lib/sse.js';
 import { globMatch } from '../src/tools/events.js';
 
 const ORG = '00000000-0000-4000-8000-0000000000aa';
@@ -95,6 +95,40 @@ describe('sseMessages', () => {
 
   it('drops a message without data and an unfinished one at the end', async () => {
     expect(await collect(['event: empty\n\n', 'event: cut\ndata: 1\n'])).toEqual([]);
+  });
+
+  it('reads a large line that arrives in many small chunks', async () => {
+    const big = 'x'.repeat(900_000);
+    const text = `event: big\r\ndata: ${big}\r\nid: 7\r\n\r\n${sse('after', { ok: true })}`;
+    const chunks: string[] = [];
+    for (let i = 0; i < text.length; i += 997) chunks.push(text.slice(i, i + 997));
+    const messages = await collect(chunks);
+    expect(messages).toHaveLength(2);
+    expect(messages[0].event).toBe('big');
+    expect(messages[0].id).toBe('7');
+    expect(messages[0].data.length).toBe(big.length);
+    expect(messages[0].data === big).toBe(true);
+    expect(messages[1]).toEqual({ event: 'after', data: '{"ok":true}' });
+  });
+
+  it('stops with an error on an unfinished line over the cap, without waiting for the stream to end', async () => {
+    const chunks: string[] = ['data: '];
+    for (let sent = 0; sent <= MAX_SSE_LENGTH; sent += 65536) chunks.push('z'.repeat(65536));
+    const { stream, state } = streamOf(chunks, true);
+    const read = async () => {
+      for await (const m of sseMessages(stream.getReader())) void m;
+    };
+    await expect(read()).rejects.toThrow(SseLimitError);
+    expect(state.cancelled).toBe(true);
+  });
+
+  it('stops with an error on a finished line, or a message\'s data, over the cap', async () => {
+    await expect(collect([`data: ${'z'.repeat(MAX_SSE_LENGTH)}\n\n`])).rejects.toThrow(/a line was over/);
+    const line = `data: ${'y'.repeat(1000)}\n`;
+    await expect(collect([line.repeat(Math.ceil(MAX_SSE_LENGTH / 1000) + 1), '\n'])).rejects.toThrow(/a message was over/);
+    // Under the cap in total, the same lines are one message.
+    const [message] = await collect([line.repeat(100), '\n']);
+    expect(message.data.length).toBe(100 * 1000 + 99);
   });
 
   it('cancels the reader when the loop stops early', async () => {
@@ -274,6 +308,14 @@ describe('hookbase_wait_for_event', () => {
     const { result } = await run({}, () => sseResponse(stream));
     expect(result.error).toContain('Database unavailable');
     expect(result.cursor).toBe('2026-12-07T10:00:00.000Z');
+  });
+
+  it('returns an error, not a hang, when the stream sends an oversized line', async () => {
+    const { stream, state } = streamOf([CONNECTED, `data: ${'z'.repeat(MAX_SSE_LENGTH + 10)}`], true);
+    const { result } = await run({ timeout_seconds: 25 }, () => sseResponse(stream));
+    expect(result.error).toContain('Stopped reading the event stream');
+    expect(result.cursor).toBe('2026-12-07T10:00:00.000Z');
+    expect(state.cancelled).toBe(true);
   });
 
   it('refuses a response that is not an event stream', async () => {

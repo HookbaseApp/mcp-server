@@ -1040,7 +1040,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_pull_fixtures\",\n    \"arguments\": {\n      \"destination_id\": \"{{destination_id}}\",\n      \"mode\": \"events\",\n      \"event_types\": [\n        \"invoice.*\"\n      ],\n      \"limit\": 5\n    }\n  }\n}",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_pull_fixtures\",\n    \"arguments\": {\n      \"destination_id\": \"{{destination_id}}\",\n      \"mode\": \"events\",\n      \"event_types\": [\n        \"invoice.*\"\n      ],\n      \"limit\": 5,\n      \"scrub\": [\n        {\n          \"path\": \"data.items[*].owner\",\n          \"kind\": \"name\"\n        }\n      ]\n    }\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
