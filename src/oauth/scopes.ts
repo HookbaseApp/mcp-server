@@ -6,8 +6,10 @@
  * come from tool-scopes.json, which the API generates from its IAM map (ROUTE_PERMISSION_MAP),
  * so a tool that only reads but hits a write-scoped route (reveal a secret, test a transform)
  * is `write` here too. Rotating a secret (a source's signing secret or verify token, a
- * destination's, an endpoint's, an operational webhook's) is `delete` for OAuth connections: it
- * replaces a credential senders or receivers rely on, so it sits with the destructive actions
+ * destination's, an endpoint's, an operational webhook's) and adopting a source's parked
+ * verification token as its secret are `delete` for OAuth connections (the API's
+ * MCP_OAUTH_ROTATION_TOOLS): each replaces a credential senders or receivers rely on, so it sits
+ * with the destructive actions
  * (the consent page's "Also allow deleting and rotating secrets"); API keys keep their own rules.
  * The API's test pins this file against that map; tests/oauth-scopes.test.ts fails when a
  * registered tool has no entry.

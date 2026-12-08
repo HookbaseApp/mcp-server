@@ -1,5 +1,5 @@
 {
-  "hookbase_adopt_source_pending_verification": "write",
+  "hookbase_adopt_source_pending_verification": "delete",
   "hookbase_bulk_replay": "write",
   "hookbase_cancel_scheduled_send": "delete",
   "hookbase_create_alert_rule": "write",

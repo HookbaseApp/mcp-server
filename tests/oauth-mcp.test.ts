@@ -145,6 +145,7 @@ describe('OAuth /mcp sessions', () => {
       ['hookbase_rotate_destination_secret', { destination_id: 'dst_1' }],
       ['hookbase_rotate_endpoint_secret', { endpoint_id: 'ep_1' }],
       ['hookbase_rotate_operational_webhook_secret', { application_id: 'app_1', webhook_id: 'ow_1' }],
+      ['hookbase_adopt_source_pending_verification', { source_id: 'src_1' }],
     ];
     const listed = async (scopes: string[]) => {
       const { env } = envWith(api());

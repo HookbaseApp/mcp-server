@@ -49,19 +49,22 @@ describe('OAuth tool scope levels', () => {
   });
 
   // OAuth connections need `delete` to replace a secret; a write grant can still reveal one.
+  // The API's MCP_OAUTH_ROTATION_TOOLS (src/assistant/mcpToolScopes.ts) is the same list.
   it('puts every secret rotation at delete', () => {
-    const rotations = allTools
-      .filter((t) => t.routes.some((r) => /^POST \/.*\/(rotate|regenerate|reissue)[-a-z]*$/.test(r)))
-      .map((t) => t.name)
-      .sort();
-    expect(rotations).toEqual([
+    const ROTATION_TOOLS = [
+      'hookbase_adopt_source_pending_verification',
       'hookbase_rotate_destination_secret',
       'hookbase_rotate_endpoint_secret',
       'hookbase_rotate_operational_webhook_secret',
       'hookbase_rotate_source_secret',
       'hookbase_rotate_source_verify_token',
-    ]);
-    for (const name of rotations) expect(TOOL_SCOPE_LEVELS[name], name).toBe('delete');
+    ];
+    const byRoute = allTools
+      .filter((t) => t.routes.some((r) => /^POST \/.*\/(rotate|regenerate|reissue|adopt)[-a-z]*$/.test(r)))
+      .map((t) => t.name)
+      .sort();
+    expect(byRoute).toEqual(ROTATION_TOOLS);
+    for (const name of ROTATION_TOOLS) expect(TOOL_SCOPE_LEVELS[name], name).toBe('delete');
     expect(TOOL_SCOPE_LEVELS.hookbase_reveal_source_secret).toBe('write');
     expect(TOOL_SCOPE_LEVELS.hookbase_get_source_verify_token).toBe('write');
   });
