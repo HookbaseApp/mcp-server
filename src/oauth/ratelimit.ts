@@ -6,10 +6,16 @@
  * the sign-in (/authorize, /oauth/callback) are limited per IP.
  *
  * The bindings are local to the colo and eventually consistent, so these are abuse guards, not
- * exact quotas. A missing binding (Node tests, a local run without one) skips its check.
+ * exact quotas.
+ *
+ * They fail closed. A deploy without one of them never gets here: missingOAuthConfig lists it and
+ * the router answers every OAuth route 503 (oauth.misconfigured); reaching a check without it
+ * anyway throws. A binding that errors at runtime (limit() throws or rejects) is not caught: the
+ * request fails with an uncaught exception (a 500) before any of its work runs, and is never let
+ * through unlimited.
  */
 
-import type { Env, RateLimiter } from './env.js';
+import type { Env, LimiterBinding } from './env.js';
 
 /** The limiters' period (wrangler.jsonc `simple.period`), sent as Retry-After. */
 const PERIOD_SECONDS = 60;
@@ -26,8 +32,9 @@ function tooManyRequests(message: string, extraHeaders: Record<string, string> =
   });
 }
 
-async function allowed(limiter: RateLimiter | undefined, key: string): Promise<boolean> {
-  if (!limiter) return true;
+async function allowed(env: Env, binding: LimiterBinding, key: string): Promise<boolean> {
+  const limiter = env[binding];
+  if (!limiter) throw new Error(`${binding} is not bound`);
   const { success } = await limiter.limit({ key });
   return success;
 }
@@ -43,11 +50,11 @@ export async function checkMcpRateLimits(
   extraHeaders?: Record<string, string>,
   cost = 1,
 ): Promise<Response | null> {
-  const charge = (limiter: RateLimiter | undefined, key: string) =>
-    Promise.all(Array.from({ length: cost }, () => allowed(limiter, key))).then((results) => results.every(Boolean));
+  const charge = (binding: LimiterBinding, key: string) =>
+    Promise.all(Array.from({ length: cost }, () => allowed(env, binding, key))).then((results) => results.every(Boolean));
   const [connectionOk, orgOk] = await Promise.all([
-    charge(env.MCP_CONNECTION_LIMITER, `connection:${ids.connectionId}`),
-    charge(env.MCP_ORG_LIMITER, `org:${ids.orgId}`),
+    charge('MCP_CONNECTION_LIMITER', `connection:${ids.connectionId}`),
+    charge('MCP_ORG_LIMITER', `org:${ids.orgId}`),
   ]);
   if (!connectionOk) return tooManyRequests('Too many requests on this connection. Retry after a minute.', extraHeaders);
   if (!orgOk) return tooManyRequests('Too many requests for this organization. Retry after a minute.', extraHeaders);
@@ -57,6 +64,6 @@ export async function checkMcpRateLimits(
 /** /authorize and /oauth/callback, per browser IP. */
 export async function checkBrowserRateLimit(env: Env, request: Request): Promise<Response | null> {
   const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
-  if (await allowed(env.OAUTH_IP_LIMITER, `ip:${ip}`)) return null;
+  if (await allowed(env, 'OAUTH_IP_LIMITER', `ip:${ip}`)) return null;
   return tooManyRequests('Too many sign-in attempts from this network. Retry after a minute.');
 }

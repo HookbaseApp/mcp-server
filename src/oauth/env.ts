@@ -106,10 +106,20 @@ function requiredUrl(env: Env, name: UrlVar): string {
   return value;
 }
 
-/** What OAuth needs and this env lacks: any of the URL vars, and OAUTH_KV. Empty when ready. */
+/** The Workers Rate Limiting bindings OAuth traffic is charged to (src/oauth/ratelimit.ts). */
+export const LIMITER_BINDINGS = ['MCP_CONNECTION_LIMITER', 'MCP_ORG_LIMITER', 'OAUTH_IP_LIMITER'] as const;
+export type LimiterBinding = (typeof LIMITER_BINDINGS)[number];
+
+/**
+ * What OAuth needs and this env lacks: any of the URL vars, OAUTH_KV, and the rate limiters (a
+ * deploy without them must not serve OAuth unlimited). Empty when ready.
+ */
 export function missingOAuthConfig(env: Env): string[] {
   const missing: string[] = URL_VARS.filter((name) => !urlVar(env, name));
   if (!env.OAUTH_KV) missing.push('OAUTH_KV');
+  for (const name of LIMITER_BINDINGS) {
+    if (typeof env[name]?.limit !== 'function') missing.push(name);
+  }
   return missing;
 }
 

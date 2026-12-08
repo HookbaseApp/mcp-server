@@ -95,6 +95,10 @@ export function oauthEnv(overrides: Partial<Env> & Record<string, unknown> = {})
     OAUTH_ISSUER: ISSUER,
     FRONTEND_URL: 'https://www.test',
     OAUTH_KV: new MemoryKv() as unknown as Env['OAUTH_KV'],
+    // The deploy binds all three; a test that counts charges passes its own.
+    MCP_CONNECTION_LIMITER: limiter(true),
+    MCP_ORG_LIMITER: limiter(true),
+    OAUTH_IP_LIMITER: limiter(true),
     ...overrides,
   } as Env;
 }
