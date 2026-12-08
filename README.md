@@ -105,7 +105,7 @@ Add it as a remote MCP connector:
 
 The organization is automatically detected from your API key. The result is cached at `~/.config/hookbase/mcp.json` (or `$XDG_CONFIG_HOME/hookbase/mcp.json`) so subsequent boots skip the `/api/auth/me` round-trip. Delete the file to force a refresh.
 
-## Available Tools (157)
+## Available Tools (161)
 
 ### Inbound Webhooks
 
@@ -123,6 +123,7 @@ Every `source_id` accepts the source's ID or its slug.
 - `hookbase_rotate_source_verify_token` - Generate a new WhatsApp/Meta verify token
 - `hookbase_get_source_pending_verification` - Show a verification token the vendor (Notion) delivered during registration
 - `hookbase_adopt_source_pending_verification` - Make that pending token the source's signing secret (400 on a `bearer` / `basic` / `header` source)
+- `hookbase_get_source_schema_baseline` - The payload schema inferred from the events a source receives (field names and types only, merged across event types, rebuilt hourly from up to 100 recent payloads; `null` until the first run), the declared schema if a route validates against one, and drift state. Pro and Business
 
 #### Connected Sources
 A source connected to Stripe, GitHub or Paddle has a webhook Hookbase registered at the provider with a provider API key, and recovery gets it the events the provider failed to deliver. Connecting and replacing the provider key take that key, so this server has no tool for them: use the Hookbase dashboard, an SDK, the CLI or Terraform. Errors carry the API's `code`, plus `reason` (refused recovery runs) and `retryAfter` (429s) when it sends them.
@@ -136,6 +137,7 @@ A source connected to Stripe, GitHub or Paddle has a webhook Hookbase registered
 #### Provider Catalog
 - `hookbase_list_providers` - List supported webhook providers (filter by category/search) with the `provider` value to use and who issues the secret
 - `hookbase_get_provider` - Full setup detail for one provider: secret source/label/instructions, verify token, setup guide, event types
+- `hookbase_get_provider_sample_payload` - The catalog's sample payload for one event type (static example data; only some event types have one, and the error lists those that do)
 
 #### Destinations
 - `hookbase_list_destinations` - List destinations, each with its `purpose` (`live` or `shadow`) (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
@@ -146,6 +148,7 @@ A source connected to Stripe, GitHub or Paddle has a webhook Hookbase registered
 - `hookbase_test_destination` - Test destination connectivity (a dry run for bridges, with an optional sample payload)
 - `hookbase_reveal_destination_secret` - Reveal an HTTP destination's signing secret (audit-logged), with `previousSecretExpiresAt` during a rotation's grace period
 - `hookbase_rotate_destination_secret` - Issue a new HTTP destination signing secret; for `grace_period_seconds` (default 3600, 0 to 86400) deliveries carry both signatures
+- `hookbase_pull_fixtures` - Test fixtures for an HTTP destination: the requests Hookbase would send it, with personal data and secrets replaced by fakes. `mode: "events"` (default) renders recent real events (needs `events:export`, Pro and Business); `mode: "catalog"` renders the provider catalog's samples. `limit` 1-50 (default 5), `per_type` 1-5, filters `event_types` (`*` glob) / `event_ids` / `route_ids`, extra `scrub` paths. 30 calls a minute; 503 `FIXTURE_SCRUB_UNAVAILABLE` when the API has no scrubbing key. Audit-logged
 
 #### Routes
 - `hookbase_list_routes` - List routes, with each route's hold setting (`holdOnCircuitOpen`), `mode` (`live` / `shadow`) and `sampleRate` (paged: `page`, `page_size` up to 100, default 20; returns `pagination.total`)
@@ -161,7 +164,8 @@ A shadow destination (`purpose: "shadow"` on `hookbase_create_destination`, Pro 
 
 #### Events
 - `hookbase_list_events` - Query events with filters
-- `hookbase_tail_events` - Poll for events newer than a previous call (lightweight monitoring, not a live stream)
+- `hookbase_tail_events` - Poll for events newer than a previous call (lightweight monitoring, not a live stream; to wait for the next event use `hookbase_wait_for_event`)
+- `hookbase_wait_for_event` - Wait up to 25 seconds (`timeout_seconds`, default 20) for the next event (`source_id`, `event_type` with `*` glob) or delivery change (`event_id`, `statuses`), from the API's live stream. Returns metadata only, or `matched: false`; pass the returned `cursor` as `since` to continue without gaps. The API checks every 5 seconds, and a large burst can be missed
 - `hookbase_get_event` - Get event with payload & deliveries (`recovery` says when connected-source recovery delivered it)
 - `hookbase_get_event_debug` - Get cURL command to replay event
 
