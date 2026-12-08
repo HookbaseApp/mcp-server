@@ -13,6 +13,9 @@ const RESOURCE = `${ISSUER}/mcp`;
 const CLIENT_ID = 'https://client.test/oauth/client.json';
 const REDIRECT_URI = 'https://client.test/callback';
 const LOOPBACK_CLIENT_ID = 'https://cli.test/oauth/client.json';
+// The fake API refuses consents for these two (see fake-api-worker.mjs).
+const API_REFUSED_CLIENT_ID = 'https://api-refused.test/oauth/client.json';
+const API_INVALID_CLIENT_ID = 'https://api-invalid.test/oauth/client.json';
 
 const gateway = (env as unknown as { API_GATEWAY: { fetch(input: string, init?: RequestInit): Promise<Response> } }).API_GATEWAY;
 const control = async (path: string, body?: unknown) =>
@@ -31,6 +34,9 @@ function serveClientDocuments() {
   const headers = { 'content-type': 'application/json', 'cache-control': 'no-store' };
   fetchMock.get('https://client.test').intercept({ path: '/oauth/client.json' }).reply(200, doc(CLIENT_ID, [REDIRECT_URI]), { headers }).persist();
   fetchMock.get('https://cli.test').intercept({ path: '/oauth/client.json' }).reply(200, doc(LOOPBACK_CLIENT_ID, ['http://127.0.0.1/callback']), { headers }).persist();
+  for (const clientId of [API_REFUSED_CLIENT_ID, API_INVALID_CLIENT_ID]) {
+    fetchMock.get(new URL(clientId).origin).intercept({ path: '/oauth/client.json' }).reply(200, doc(clientId, [REDIRECT_URI]), { headers }).persist();
+  }
 }
 
 beforeAll(() => {
@@ -365,6 +371,24 @@ describe('OAuth sign-in in workerd', () => {
     const lookalike = await get(authorizeUrl({ response_type: 'code', client_id: 'https://nothookbase.app/oauth/client.json', redirect_uri: REDIRECT_URI, code_challenge: challenge, code_challenge_method: 'S256', state: 's', resource: RESOURCE }));
     expect(lookalike.status).toBe(400);
     expect(await lookalike.text()).not.toContain('Hookbase domain');
+  });
+
+  it('shows the unsupported-app page when the API refuses the client id as invalid_client', async () => {
+    const { challenge } = await pkce();
+    const start = (clientId: string) =>
+      get(authorizeUrl({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT_URI, code_challenge: challenge, code_challenge_method: 'S256', state: 's', resource: RESOURCE }));
+
+    const refused = await start(API_REFUSED_CLIENT_ID);
+    expect(refused.status).toBe(400);
+    expect(refused.headers.get('Location')).toBeNull();
+    const page = await refused.text();
+    expect(page).toContain('This app is not supported');
+    expect(page).not.toContain('Sign-in is unavailable');
+
+    // Any other refusal from the API is still the generic page.
+    const other = await start(API_INVALID_CLIENT_ID);
+    expect(other.status).toBe(503);
+    expect(await other.text()).toContain('Sign-in is unavailable');
   });
 
   it('fetches the client metadata document once per /authorize', async () => {

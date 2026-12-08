@@ -75,6 +75,10 @@ async function handle(req, kind) {
   }
 
   if (req.method === 'POST' && path === '/api/internal/mcp/consents') {
+    // The API's own client id checks: one it refuses, and one that fails validation otherwise.
+    const clientHost = new URL(String(body.clientId)).hostname;
+    if (clientHost === 'api-refused.test') return json({ error: 'invalid_client', code: 'invalid_client' }, 400);
+    if (clientHost === 'api-invalid.test') return json({ error: 'Validation failed', code: 'VALIDATION_ERROR' }, 400);
     const id = `consent-${++counter}`;
     consents.set(id, {
       id,

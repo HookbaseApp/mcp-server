@@ -184,6 +184,11 @@ export async function handleAuthorize(request: Request, env: Env, oauth: OAuthHe
   } catch (error) {
     // The saved request expires on its own; no cookie was sent for it.
     logEvent('oauth.consent_create_failed', gatewayErrorFields(error));
+    // The API runs its own client id check (its list of our domains can be wider than ours); its
+    // refusal is the same answer as the local check, not an outage.
+    if (error instanceof GatewayError && error.status >= 400 && error.status < 500 && error.code === 'invalid_client') {
+      return ownDomain();
+    }
     return errorPage(503, 'Sign-in is unavailable', 'Hookbase could not start the sign-in. Try again in a minute.');
   }
 
