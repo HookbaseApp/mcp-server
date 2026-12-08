@@ -8,20 +8,35 @@
  *
  * Supported methods: initialize, notifications/initialized, ping, tools/list,
  * tools/call, resources/list, resources/templates/list, resources/read,
- * prompts/list, prompts/get. Auth is a `whr_` bearer key (see auth.ts); org
- * resolution is deferred until the first request that needs API access
- * (tools/call, resources/list, resources/read) so initialize/tools/list/
- * prompts stay offline.
+ * prompts/list, prompts/get.
+ *
+ * Two kinds of session reach dispatch():
+ * - API key (handleMcpRequest): a `whr_` bearer key (see auth.ts). Org resolution is deferred
+ *   until the first request that needs API access (tools/call, resources/list, resources/read)
+ *   so initialize/tools/list/prompts stay offline. Every tool is listed and callable; the API
+ *   enforces the key's own scopes.
+ * - OAuth (handleOAuthMcpRequest, from src/oauth/mcp.ts): the org comes from the grant, the API
+ *   is reached through the gateway binding, and tools/list and tools/call are limited to what
+ *   the grant covers (src/oauth/scopes.ts).
  */
 
 import { z } from '../lib/zod.js';
 
 import pkg from '../../package.json' with { type: 'json' };
 import { allTools, type HookbaseTool } from '../tools/index.js';
-import { hookbaseResources } from '../resources/index.js';
+import { hookbaseResources, RESOURCE_ROUTES } from '../resources/index.js';
 import { hookbasePrompts } from '../prompts/index.js';
-import { runWithConfig } from '../lib/context.js';
+import { runWithConfig, type Fetch } from '../lib/context.js';
+import type { Config } from '../lib/config.js';
 import { toolInputSchema } from '../catalog.js';
+import {
+  grantCovers,
+  grantLevel,
+  RESOURCE_SCOPE_LEVEL,
+  scopesForLevel,
+  toolScopeLevel,
+  type ScopeLevel,
+} from '../oauth/scopes.js';
 import { AuthError, extractApiKey, resolveConfig } from './auth.js';
 
 const LATEST_PROTOCOL = '2025-06-18';
@@ -70,20 +85,38 @@ function promptArguments(schema: z.ZodObject<z.ZodRawShape>) {
   }));
 }
 
-// tools/list is identical for every request — build it once per isolate.
-let toolListCache:
-  | Array<{ name: string; description: string; inputSchema: unknown; annotations?: unknown }>
-  | null = null;
+type ToolListEntry = { name: string; description: string; inputSchema: unknown; annotations?: unknown };
+
+function toolListEntry(t: HookbaseTool): ToolListEntry {
+  return {
+    name: t.name,
+    description: t.description,
+    inputSchema: toolInputSchema(t),
+    ...(t.annotations ? { annotations: t.annotations } : {}),
+  };
+}
+
+// tools/list is identical for every API-key request — build it once per isolate.
+let toolListCache: ToolListEntry[] | null = null;
 function toolList() {
   if (!toolListCache) {
-    toolListCache = allTools.map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: toolInputSchema(t),
-      ...(t.annotations ? { annotations: t.annotations } : {}),
-    }));
+    toolListCache = allTools.map(toolListEntry);
   }
   return toolListCache;
+}
+
+// OAuth sessions see the tools their grant covers: three lists (read, read+write, everything),
+// each built once per isolate from the full list.
+const scopedToolListCache = new Map<ScopeLevel, ToolListEntry[]>();
+function scopedToolList(granted: readonly string[]): ToolListEntry[] {
+  const level = grantLevel(granted);
+  if (!level) return [];
+  let list = scopedToolListCache.get(level);
+  if (!list) {
+    list = toolList().filter((entry) => grantCovers(scopesForLevel(level), toolScopeLevel(entry.name)));
+    scopedToolListCache.set(level, list);
+  }
+  return list;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -100,12 +133,111 @@ function rpcResult(id: JsonRpcId['id'], result: unknown) {
   return { jsonrpc: '2.0' as const, id: id ?? null, result };
 }
 
+/** An API-key session: today's behaviour, every tool, org resolved lazily from the key. */
+export interface ApiKeySession {
+  kind: 'apiKey';
+  apiKey: string;
+  apiUrl: string;
+  /** Sends the API requests (src/http/upstream.ts); the global fetch when omitted. */
+  fetch?: Fetch;
+}
+
+/** An OAuth session, built by src/oauth/mcp.ts from a validated access token. */
+export interface OAuthSession {
+  kind: 'oauth';
+  /** The connection's org and upstream key; no /api/auth/me lookup. */
+  config: Config;
+  /**
+   * The fetch for one tool call or resource request (over the API_GATEWAY binding), limited to
+   * `routes`: the tool's declared routes, or RESOURCE_ROUTES.
+   */
+  fetchFor(routes: readonly string[]): Fetch;
+  /** The scopes the access token carries. */
+  scopes: readonly string[];
+  /** How a call outside the grant is refused. */
+  challengeStyle: 'http403' | 'tool_meta';
+  /** The HTTP 403 (with its insufficient_scope challenge) for an operation that needs `scopes`. */
+  insufficientScope(scopes: ScopeLevel[], description: string): Response;
+  /** The HTTP 401 invalid_token response for a grant that stopped working. */
+  invalidToken(description: string): Response;
+  /**
+   * Called after an API request answered 401. Resolves true when the connection is really gone
+   * (its grant is then revoked), false when the 401 meant something else.
+   */
+  upstreamUnauthorized(): Promise<boolean>;
+}
+
+export type McpSession = ApiKeySession | OAuthSession;
+
+/** Thrown inside dispatch() to answer the whole HTTP request with `response` instead. */
+class HttpOutcome extends Error {
+  constructor(readonly response: Response) {
+    super('http outcome');
+  }
+}
+
+/**
+ * What runs the tools: the config, plus, for an OAuth session, a fetch limited to `routes` and
+ * the 401 watch.
+ */
+async function runForSession<T>(session: McpSession, config: Config, routes: readonly string[], fn: () => Promise<T>): Promise<T> {
+  if (session.kind === 'apiKey') return runWithConfig(config, fn, session.fetch ? { fetch: session.fetch } : {});
+
+  let unauthorized = false;
+  const send = session.fetchFor(routes);
+  const fetch: Fetch = async (input, init) => {
+    const res = await send(input, init);
+    if (res.status === 401) unauthorized = true;
+    return res;
+  };
+  const result = await runWithConfig(config, fn, { fetch });
+  if (unauthorized && (await session.upstreamUnauthorized())) {
+    throw new HttpOutcome(session.invalidToken('The connection was revoked or has expired. Connect Hookbase again.'));
+  }
+  return result;
+}
+
+/**
+ * The config to run tools with. API key: resolved now (may call /api/auth/me), or a JSON-RPC
+ * error for the caller to return. OAuth: from the grant.
+ */
+async function sessionConfig(session: McpSession, id: JsonRpcId['id']): Promise<{ config: Config } | { error: object }> {
+  if (session.kind === 'oauth') return { config: session.config };
+  try {
+    return { config: await resolveConfig(session.apiKey, session.apiUrl, session.fetch) };
+  } catch (error) {
+    if (error instanceof AuthError) return { error: rpcError(id, INVALID_PARAMS, error.message) };
+    throw error;
+  }
+}
+
+/** Refuses an OAuth operation the grant doesn't cover, in the configured style; null when allowed. */
+function scopeRefusal(session: McpSession, id: JsonRpcId['id'], level: ScopeLevel, what: string): object | null {
+  if (session.kind !== 'oauth' || grantCovers(session.scopes, level)) return null;
+  const needed = scopesForLevel(level);
+  const description = `${what} needs the ${level} permission, which this connection was not granted.`;
+  const refusal = session.insufficientScope(needed, description);
+  if (session.challengeStyle === 'tool_meta') {
+    // ChatGPT's documented step-up shape: a tool error carrying the challenge in _meta.
+    return rpcResult(id, {
+      content: [{ type: 'text', text: JSON.stringify({ error: description, code: 'insufficient_scope', requiredScope: needed.join(' ') }, null, 2) }],
+      isError: true,
+      _meta: { 'mcp/www_authenticate': [refusal.headers.get('WWW-Authenticate') ?? ''] },
+    });
+  }
+  throw new HttpOutcome(refusal);
+}
+
+const API_KEY_INSTRUCTIONS =
+  'Hookbase webhook relay. Manage sources, destinations, routes, deliveries, ' +
+  'outbound webhooks, and tunnels. All actions are scoped to the API key\'s organization.';
+const OAUTH_INSTRUCTIONS =
+  'Hookbase webhook relay. Manage sources, destinations, routes, deliveries, ' +
+  'outbound webhooks, and tunnels. All actions are scoped to the organization this connection was approved for, ' +
+  'and only the tools its permissions cover are listed.';
+
 /** Dispatch one JSON-RPC request. Returns a response object, or null for a notification. */
-async function dispatch(
-  msg: JsonRpcRequest,
-  apiKey: string,
-  apiUrl: string,
-): Promise<object | null> {
+async function dispatch(msg: JsonRpcRequest, session: McpSession): Promise<object | null> {
   const isNotification = msg.id === undefined || msg.id === null;
 
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -124,9 +256,7 @@ async function dispatch(
           prompts: { listChanged: false },
         },
         serverInfo: { name: 'hookbase', version: pkg.version },
-        instructions:
-          'Hookbase webhook relay. Manage sources, destinations, routes, deliveries, ' +
-          'outbound webhooks, and tunnels. All actions are scoped to the API key\'s organization.',
+        instructions: session.kind === 'oauth' ? OAUTH_INSTRUCTIONS : API_KEY_INSTRUCTIONS,
       });
     }
 
@@ -139,7 +269,7 @@ async function dispatch(
       return isNotification ? null : rpcResult(msg.id, {});
 
     case 'tools/list':
-      return rpcResult(msg.id, { tools: toolList() });
+      return rpcResult(msg.id, { tools: session.kind === 'oauth' ? scopedToolList(session.scopes) : toolList() });
 
     case 'tools/call': {
       const name = msg.params?.name as string | undefined;
@@ -148,6 +278,9 @@ async function dispatch(
       if (!tool) {
         return rpcError(msg.id, INVALID_PARAMS, `Unknown tool: ${name ?? '(none)'}`);
       }
+
+      const refused = scopeRefusal(session, msg.id, toolScopeLevel(tool.name), tool.name);
+      if (refused) return refused;
 
       const parsed = tool.inputSchema.safeParse(args);
       if (!parsed.success) {
@@ -159,18 +292,11 @@ async function dispatch(
       }
 
       // Resolve org (may call /api/auth/me) only now that a tool is actually run.
-      let config;
-      try {
-        config = await resolveConfig(apiKey, apiUrl);
-      } catch (error) {
-        if (error instanceof AuthError) {
-          return rpcError(msg.id, INVALID_PARAMS, error.message);
-        }
-        throw error;
-      }
+      const resolved = await sessionConfig(session, msg.id);
+      if ('error' in resolved) return resolved.error;
 
       try {
-        const result = await runWithConfig(config, () => tool.handler(parsed.data));
+        const result = await runForSession(session, resolved.config, tool.routes, async () => tool.handler(parsed.data));
         const isError =
           result !== null && typeof result === 'object' && 'error' in (result as Record<string, unknown>);
         return rpcResult(msg.id, {
@@ -178,6 +304,7 @@ async function dispatch(
           isError,
         });
       } catch (error) {
+        if (error instanceof HttpOutcome) throw error;
         const message = error instanceof Error ? error.message : 'Unknown error';
         return rpcResult(msg.id, {
           content: [{ type: 'text', text: JSON.stringify({ error: message }, null, 2) }],
@@ -196,16 +323,11 @@ async function dispatch(
       });
 
     case 'resources/list': {
-      let config;
-      try {
-        config = await resolveConfig(apiKey, apiUrl);
-      } catch (error) {
-        if (error instanceof AuthError) {
-          return rpcError(msg.id, INVALID_PARAMS, error.message);
-        }
-        throw error;
-      }
-      const resources = await runWithConfig(config, async () => {
+      const refused = scopeRefusal(session, msg.id, RESOURCE_SCOPE_LEVEL, 'Listing resources');
+      if (refused) return refused;
+      const resolved = await sessionConfig(session, msg.id);
+      if ('error' in resolved) return resolved.error;
+      const resources = await runForSession(session, resolved.config, RESOURCE_ROUTES, async () => {
         const collected: Array<Record<string, unknown>> = [];
         for (const def of hookbaseResources) {
           const list = def.template.listCallback;
@@ -231,17 +353,14 @@ async function dispatch(
       if (!match || !match.variables) {
         return rpcError(msg.id, INVALID_PARAMS, `Resource not found: ${uriStr}`);
       }
-      let config;
-      try {
-        config = await resolveConfig(apiKey, apiUrl);
-      } catch (error) {
-        if (error instanceof AuthError) {
-          return rpcError(msg.id, INVALID_PARAMS, error.message);
-        }
-        throw error;
-      }
+      const refused = scopeRefusal(session, msg.id, RESOURCE_SCOPE_LEVEL, 'Reading a resource');
+      if (refused) return refused;
+      const resolved = await sessionConfig(session, msg.id);
+      if ('error' in resolved) return resolved.error;
       const { def, variables } = match;
-      const result = await runWithConfig(config, () => def.read(new URL(uriStr), variables, {} as never));
+      const result = await runForSession(session, resolved.config, RESOURCE_ROUTES, async () =>
+        def.read(new URL(uriStr), variables, {} as never),
+      );
       return rpcResult(msg.id, result);
     }
 
@@ -278,10 +397,41 @@ async function dispatch(
   }
 }
 
-/**
- * Entry point for the Worker. Handles one HTTP request to the MCP endpoint.
- */
-export async function handleMcpRequest(request: Request, apiUrl: string): Promise<Response> {
+/** Parses the JSON-RPC body and answers it for `session`. The caller has checked the method. */
+async function serve(request: Request, session: McpSession): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse(rpcError(null, PARSE_ERROR, 'Invalid JSON'), 400);
+  }
+
+  try {
+    // Batch: process each, return only the non-notification responses.
+    if (Array.isArray(body)) {
+      if (body.length === 0) {
+        return jsonResponse(rpcError(null, INVALID_REQUEST, 'Empty batch'), 400);
+      }
+      const responses = (
+        await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, session)))
+      ).filter((r): r is object => r !== null);
+      // All notifications → 202 with no body.
+      return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
+    }
+
+    const response = await dispatch(body as JsonRpcRequest, session);
+    if (response === null) {
+      return new Response(null, { status: 202, headers: CORS_HEADERS });
+    }
+    return jsonResponse(response);
+  } catch (error) {
+    if (error instanceof HttpOutcome) return error.response;
+    throw error;
+  }
+}
+
+/** OPTIONS and non-POST answers shared by both entry points; null for a POST. */
+function preflight(request: Request): Response | null {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -289,6 +439,16 @@ export async function handleMcpRequest(request: Request, apiUrl: string): Promis
   if (request.method !== 'POST') {
     return jsonResponse(rpcError(null, INVALID_REQUEST, 'Only POST is supported'), 405);
   }
+  return null;
+}
+
+/**
+ * Entry point for the Worker. Handles one HTTP request to the MCP endpoint with a `whr_` API key.
+ * `options.fetch` sends its API requests (the API service binding in the Worker).
+ */
+export async function handleMcpRequest(request: Request, apiUrl: string, options: { fetch?: Fetch } = {}): Promise<Response> {
+  const early = preflight(request);
+  if (early) return early;
 
   let apiKey: string;
   try {
@@ -303,28 +463,13 @@ export async function handleMcpRequest(request: Request, apiUrl: string): Promis
     throw error;
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse(rpcError(null, PARSE_ERROR, 'Invalid JSON'), 400);
-  }
+  return serve(request, { kind: 'apiKey', apiKey, apiUrl, ...(options.fetch ? { fetch: options.fetch } : {}) });
+}
 
-  // Batch: process each, return only the non-notification responses.
-  if (Array.isArray(body)) {
-    if (body.length === 0) {
-      return jsonResponse(rpcError(null, INVALID_REQUEST, 'Empty batch'), 400);
-    }
-    const responses = (
-      await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, apiKey, apiUrl)))
-    ).filter((r): r is object => r !== null);
-    // All notifications → 202 with no body.
-    return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
-  }
-
-  const response = await dispatch(body as JsonRpcRequest, apiKey, apiUrl);
-  if (response === null) {
-    return new Response(null, { status: 202, headers: CORS_HEADERS });
-  }
-  return jsonResponse(response);
+/**
+ * Handles one HTTP request to the MCP endpoint for an OAuth session (the access token was
+ * already validated by the provider; see src/oauth/mcp.ts).
+ */
+export async function handleOAuthMcpRequest(request: Request, session: OAuthSession): Promise<Response> {
+  return preflight(request) ?? serve(request, session);
 }

@@ -9,6 +9,7 @@
  */
 
 import type { Config } from '../lib/config.js';
+import type { Fetch } from '../lib/context.js';
 
 export class AuthError extends Error {
   constructor(
@@ -55,6 +56,8 @@ const orgCache = new Map<string, ResolvedOrg>();
 export async function resolveConfig(
   apiKey: string,
   apiUrl: string,
+  /** Sends the /api/auth/me request; the global fetch when omitted. */
+  send: Fetch = (input, init) => fetch(input, init),
 ): Promise<Config> {
   const cacheKey = `${apiKey}|${apiUrl}`;
   const cached = orgCache.get(cacheKey);
@@ -64,7 +67,7 @@ export async function resolveConfig(
 
   let response: Response;
   try {
-    response = await fetch(`${apiUrl}/api/auth/me`, {
+    response = await send(`${apiUrl}/api/auth/me`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',

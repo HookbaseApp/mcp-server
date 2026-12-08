@@ -6,22 +6,95 @@
   "name": "hookbase-mcp",
   "main": "src/worker.ts",
   "compatibility_date": "2025-06-01",
-  "compatibility_flags": ["nodejs_compat"],
-  "vars": { "HOOKBASE_API_URL": "https://api.hookbase.app" },
+  // global_fetch_strictly_public: OAuth client ids are URLs this Worker fetches (CIMD), so global
+  // fetch() must never reach a private or same-zone address. The library refuses CIMD without it.
+  // CIMD is the only global fetch left: the API-key path calls the API over the API binding
+  // (src/http/upstream.ts), and service bindings are unaffected by the flag.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "vars": {
+    "HOOKBASE_API_URL": "https://api.hookbase.app",
+    // OAuth sign-in (src/oauth/). "false" serves exactly the API-key behaviour.
+    "OAUTH_ENABLED": "false",
+    // The authorization server's issuer; the protected resource is <issuer>/mcp.
+    "OAUTH_ISSUER": "https://mcp.hookbase.app",
+    // Hosts the consent page (/oauth/consent).
+    "FRONTEND_URL": "https://www.hookbase.app",
+    // How a tool call outside the grant is refused: "http403" or "tool_meta" (see handler.ts).
+    "SCOPE_CHALLENGE_STYLE": "http403",
+  },
 
   // Custom domain — wrangler provisions the DNS record + cert on deploy (hookbase.app
-  // is a zone in this Cloudflare account). Also reachable at the workers.dev URL.
+  // is a zone in this Cloudflare account). With routes set, workers_dev defaults to false, so
+  // production answers only here (staging below turns workers_dev on).
   "routes": [
     { "pattern": "mcp.hookbase.app", "custom_domain": true },
   ],
 
   // Discovery documents owned by other Workers are republished here through service bindings
   // (see src/well-known/mirror.ts); a same-zone fetch to their custom domains is unreliable.
+  // API also carries the API-key path's requests (/api/auth/me, tool calls, A2A) with the
+  // caller's cf-connecting-ip.
+  // API_GATEWAY reaches the API Worker's private McpGateway entrypoint: the only way in to
+  // /api/internal/mcp/* and the only place an OAuth connection's key authenticates.
   "services": [
     { "binding": "API", "service": "apihookbaseapp" },
     { "binding": "FRONTEND", "service": "wwwhookbaseapp" },
+    { "binding": "API_GATEWAY", "service": "apihookbaseapp", "entrypoint": "McpGateway" },
   ],
+
+  // The OAuth library's store: clients' metadata copies, grants, hashed tokens, sign-in transactions.
+  "kv_namespaces": [
+    // PLACEHOLDER: create the namespace (wrangler kv namespace create OAUTH_KV) and put its id
+    // here before OAUTH_ENABLED goes to "true" or this config is deployed.
+    { "binding": "OAUTH_KV", "id": "PLACEHOLDER_OAUTH_KV_PROD_ID" },
+  ],
+
+  // Workers Rate Limiting (src/oauth/ratelimit.ts). namespace_id is account-wide and must not
+  // collide with another Worker's (the API uses 4301 and 4302).
+  "ratelimits": [
+    { "name": "MCP_CONNECTION_LIMITER", "namespace_id": "5101", "simple": { "limit": 300, "period": 60 } },
+    { "name": "MCP_ORG_LIMITER", "namespace_id": "5102", "simple": { "limit": 1000, "period": 60 } },
+    { "name": "OAUTH_IP_LIMITER", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } },
+  ],
+
+  // Invocation logs record each request URL, /oauth/callback's `state` and `code` included.
+  // Wrangler has no per-path setting, so they stay on: that code is single use, and redeeming it
+  // also needs the state's saved request and the browser's __Host- binding cookie.
   "observability": {
     "logs": { "enabled": true, "invocation_logs": true },
+  },
+
+  "env": {
+    // Staging: deployed by hand to its workers.dev URL, with OAuth on. Vars, bindings and rate
+    // limits are not inherited from the top level, so each is repeated here.
+    "staging": {
+      "name": "hookbase-mcp-staging",
+      "workers_dev": true,
+      "routes": [],
+      // HOOKBASE_API_URL, OAUTH_ISSUER and FRONTEND_URL are passed at deploy time (--var) by a
+      // private deploy script, so staging hostnames stay out of this repo. Deployed without them,
+      // the Worker has no defaults to fall back on: /mcp, /a2a and every OAuth route answer 503.
+      "vars": {
+        "OAUTH_ENABLED": "true",
+        "SCOPE_CHALLENGE_STYLE": "http403",
+      },
+      "services": [
+        { "binding": "API", "service": "apihookbaseappstaging" },
+        { "binding": "FRONTEND", "service": "wwwhookbaseapp-staging" },
+        { "binding": "API_GATEWAY", "service": "apihookbaseappstaging", "entrypoint": "McpGateway" },
+      ],
+      "kv_namespaces": [
+        // PLACEHOLDER: create a separate staging namespace and put its id here before deploying.
+        { "binding": "OAUTH_KV", "id": "PLACEHOLDER_OAUTH_KV_STAGING_ID" },
+      ],
+      "ratelimits": [
+        { "name": "MCP_CONNECTION_LIMITER", "namespace_id": "5111", "simple": { "limit": 300, "period": 60 } },
+        { "name": "MCP_ORG_LIMITER", "namespace_id": "5112", "simple": { "limit": 1000, "period": 60 } },
+        { "name": "OAUTH_IP_LIMITER", "namespace_id": "5113", "simple": { "limit": 60, "period": 60 } },
+      ],
+      "observability": {
+        "logs": { "enabled": true, "invocation_logs": true },
+      },
+    },
   },
 }

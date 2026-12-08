@@ -34,3 +34,9 @@ export function parseToolArgs(
   if (parsed.success) return { ok: true, args: parsed.data as Record<string, unknown> };
   return { ok: false, error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') };
 }
+
+/**
+ * The OAuth scope each tool needs (`read`, `write` or `delete`), by tool name: the highest API
+ * scope across its routes. The API pins this against its IAM route map.
+ */
+export { TOOL_SCOPE_LEVELS, type ScopeLevel } from './oauth/scopes.js';

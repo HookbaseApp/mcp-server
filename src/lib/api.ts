@@ -88,7 +88,7 @@ async function request<T>(
  */
 function orgPath(path: string): string {
   const config = getConfig();
-  return `/api/organizations/${config.orgId}${path}`;
+  return `/api/organizations/${encodeURIComponent(config.orgId)}${path}`;
 }
 
 // Page-numbered lists (sources, destinations, routes): page >= 1 (default 1), pageSize 1..100
@@ -169,7 +169,7 @@ export async function getSources(options?: PageOptions): Promise<ApiResponse<{ s
 }
 
 export async function getSource(sourceId: string): Promise<ApiResponse<{ source: Source }>> {
-  return request<{ source: Source }>('GET', orgPath(`/sources/${sourceId}`));
+  return request<{ source: Source }>('GET', orgPath(`/sources/${encodeURIComponent(sourceId)}`));
 }
 
 export async function createSource(
@@ -233,31 +233,31 @@ export async function updateSource(
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
   // PATCH answers {success: true} only, not the updated source.
-  return request<{ success: boolean }>('PATCH', orgPath(`/sources/${sourceId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/sources/${encodeURIComponent(sourceId)}`), data);
 }
 
 export async function deleteSource(sourceId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/sources/${sourceId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/sources/${encodeURIComponent(sourceId)}`));
 }
 
 // Unlike rotateWebhookEndpointSecret, sources have no grace period - the old secret stops
 // verifying immediately.
 export async function rotateSourceSecret(sourceId: string): Promise<ApiResponse<{ signingSecret: string }>> {
-  return request<{ signingSecret: string }>('POST', orgPath(`/sources/${sourceId}/rotate-secret`));
+  return request<{ signingSecret: string }>('POST', orgPath(`/sources/${encodeURIComponent(sourceId)}/rotate-secret`));
 }
 
 // 404 when the source has no stored secret.
 export async function revealSourceSecret(sourceId: string): Promise<ApiResponse<{ signingSecret: string | null }>> {
-  return request<{ signingSecret: string | null }>('GET', orgPath(`/sources/${sourceId}/reveal-secret`));
+  return request<{ signingSecret: string | null }>('GET', orgPath(`/sources/${encodeURIComponent(sourceId)}/reveal-secret`));
 }
 
 // Meta providers only; 400 for any other provider.
 export async function getSourceVerifyToken(sourceId: string): Promise<ApiResponse<{ verifyToken: string }>> {
-  return request<{ verifyToken: string }>('GET', orgPath(`/sources/${sourceId}/verify-token`));
+  return request<{ verifyToken: string }>('GET', orgPath(`/sources/${encodeURIComponent(sourceId)}/verify-token`));
 }
 
 export async function rotateSourceVerifyToken(sourceId: string): Promise<ApiResponse<{ verifyToken: string }>> {
-  return request<{ verifyToken: string }>('POST', orgPath(`/sources/${sourceId}/rotate-verify-token`));
+  return request<{ verifyToken: string }>('POST', orgPath(`/sources/${encodeURIComponent(sourceId)}/rotate-verify-token`));
 }
 
 // A verification token the vendor (Notion) delivered to the ingest URL; 404 when none is waiting.
@@ -269,11 +269,11 @@ export interface SourcePendingVerification {
 }
 
 export async function getSourcePendingVerification(sourceId: string): Promise<ApiResponse<SourcePendingVerification>> {
-  return request<SourcePendingVerification>('GET', orgPath(`/sources/${sourceId}/pending-verification`));
+  return request<SourcePendingVerification>('GET', orgPath(`/sources/${encodeURIComponent(sourceId)}/pending-verification`));
 }
 
 export async function adoptSourcePendingVerification(sourceId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('POST', orgPath(`/sources/${sourceId}/pending-verification/adopt`));
+  return request<{ success: boolean }>('POST', orgPath(`/sources/${encodeURIComponent(sourceId)}/pending-verification/adopt`));
 }
 
 // ============================================================================
@@ -538,7 +538,7 @@ export async function getDestinations(options?: PageOptions): Promise<ApiRespons
 }
 
 export async function getDestination(destId: string): Promise<ApiResponse<{ destination: Destination }>> {
-  return request<{ destination: Destination }>('GET', orgPath(`/destinations/${destId}`));
+  return request<{ destination: Destination }>('GET', orgPath(`/destinations/${encodeURIComponent(destId)}`));
 }
 
 export async function createDestination(data: {
@@ -604,11 +604,11 @@ export async function updateDestination(
 ): Promise<ApiResponse<{ success: boolean }>> {
   // PATCH answers {success: true} only, not the updated destination. purpose is never sent: it
   // can't change (409 PURPOSE_IMMUTABLE).
-  return request<{ success: boolean }>('PATCH', orgPath(`/destinations/${destId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/destinations/${encodeURIComponent(destId)}`), data);
 }
 
 export async function deleteDestination(destId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/destinations/${destId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/destinations/${encodeURIComponent(destId)}`));
 }
 
 // previousSecretExpiresAt is set only while a rotation's grace period is running.
@@ -655,7 +655,7 @@ export async function testDestination(
 ): Promise<ApiResponse<DestinationTestResult>> {
   return request<DestinationTestResult>(
     'POST',
-    orgPath(`/destinations/${destId}/test`),
+    orgPath(`/destinations/${encodeURIComponent(destId)}/test`),
     payload === undefined ? undefined : { payload },
   );
 }
@@ -703,7 +703,7 @@ export async function getRoutes(options?: PageOptions): Promise<ApiResponse<{ ro
 }
 
 export async function getRoute(routeId: string): Promise<ApiResponse<{ route: Route }>> {
-  return request<{ route: Route }>('GET', orgPath(`/routes/${routeId}`));
+  return request<{ route: Route }>('GET', orgPath(`/routes/${encodeURIComponent(routeId)}`));
 }
 
 export async function createRoute(data: {
@@ -754,11 +754,11 @@ export async function updateRoute(
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
   // PATCH answers {success: true} only, not the updated route.
-  return request<{ success: boolean }>('PATCH', orgPath(`/routes/${routeId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/routes/${encodeURIComponent(routeId)}`), data);
 }
 
 export async function deleteRoute(routeId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/routes/${routeId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/routes/${encodeURIComponent(routeId)}`));
 }
 
 // One sampled copy to a shadow route's destination (GET /routes/:id/shadow-deliveries). Copies
@@ -859,7 +859,7 @@ export async function getEvents(options?: {
 
 // payload and deliveries are TOP-LEVEL siblings of `event`, not nested inside it.
 export async function getEvent(eventId: string): Promise<ApiResponse<{ event: Event; payload?: unknown; deliveries?: Delivery[] }>> {
-  return request<{ event: Event; payload?: unknown; deliveries?: Delivery[] }>('GET', orgPath(`/events/${eventId}`));
+  return request<{ event: Event; payload?: unknown; deliveries?: Delivery[] }>('GET', orgPath(`/events/${encodeURIComponent(eventId)}`));
 }
 
 // ============================================================================
@@ -923,12 +923,12 @@ export async function getDeliveries(options?: {
 }
 
 export async function getDelivery(deliveryId: string): Promise<ApiResponse<{ delivery: Delivery }>> {
-  return request<{ delivery: Delivery }>('GET', orgPath(`/deliveries/${deliveryId}`));
+  return request<{ delivery: Delivery }>('GET', orgPath(`/deliveries/${encodeURIComponent(deliveryId)}`));
 }
 
 // The replay endpoint returns a flat envelope ({ deliveryId, message, modified, ... }), NOT a delivery object.
 export async function replayDelivery(deliveryId: string): Promise<ApiResponse<{ deliveryId?: string; message?: string; modified?: boolean; targetDestinationId?: string }>> {
-  return request<{ deliveryId?: string; message?: string; modified?: boolean; targetDestinationId?: string }>('POST', orgPath(`/deliveries/${deliveryId}/replay`));
+  return request<{ deliveryId?: string; message?: string; modified?: boolean; targetDestinationId?: string }>('POST', orgPath(`/deliveries/${encodeURIComponent(deliveryId)}/replay`));
 }
 
 export interface ReplayOverrides {
@@ -947,7 +947,7 @@ export async function replayDeliveryWithEdit(
   newDeliveryId?: string;
   overrides?: Record<string, unknown>;
 }>> {
-  return request('POST', orgPath(`/deliveries/${deliveryId}/replay`), overrides as unknown as Record<string, unknown>);
+  return request('POST', orgPath(`/deliveries/${encodeURIComponent(deliveryId)}/replay`), overrides as unknown as Record<string, unknown>);
 }
 
 export async function bulkReplayDeliveries(deliveryIds: string[]): Promise<ApiResponse<{ replayed: number; failed: number }>> {
@@ -1035,15 +1035,15 @@ export async function createTunnel(name: string, subdomain?: string): Promise<Ap
 }
 
 export async function getTunnel(tunnelId: string): Promise<ApiResponse<{ tunnel: Tunnel }>> {
-  return request<{ tunnel: Tunnel }>('GET', orgPath(`/tunnels/${tunnelId}`));
+  return request<{ tunnel: Tunnel }>('GET', orgPath(`/tunnels/${encodeURIComponent(tunnelId)}`));
 }
 
 export async function getTunnelStatus(tunnelId: string): Promise<ApiResponse<{ tunnel: Tunnel; liveStatus: unknown }>> {
-  return request<{ tunnel: Tunnel; liveStatus: unknown }>('GET', orgPath(`/tunnels/${tunnelId}/status`));
+  return request<{ tunnel: Tunnel; liveStatus: unknown }>('GET', orgPath(`/tunnels/${encodeURIComponent(tunnelId)}/status`));
 }
 
 export async function deleteTunnel(tunnelId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/tunnels/${tunnelId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/tunnels/${encodeURIComponent(tunnelId)}`));
 }
 
 // ============================================================================
@@ -1111,7 +1111,7 @@ export async function createCronJob(data: {
 }
 
 export async function getCronJob(jobId: string): Promise<ApiResponse<{ cronJob: CronJob }>> {
-  return request<{ cronJob: CronJob }>('GET', orgPath(`/cron/${jobId}`));
+  return request<{ cronJob: CronJob }>('GET', orgPath(`/cron/${encodeURIComponent(jobId)}`));
 }
 
 export async function updateCronJob(
@@ -1134,15 +1134,15 @@ export async function updateCronJob(
     useStaticIp?: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PATCH', orgPath(`/cron/${jobId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/cron/${encodeURIComponent(jobId)}`), data);
 }
 
 export async function deleteCronJob(jobId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/cron/${jobId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/cron/${encodeURIComponent(jobId)}`));
 }
 
 export async function triggerCronJob(jobId: string): Promise<ApiResponse<{ execution: CronTriggerResult }>> {
-  return request<{ execution: CronTriggerResult }>('POST', orgPath(`/cron/${jobId}/trigger`));
+  return request<{ execution: CronTriggerResult }>('POST', orgPath(`/cron/${encodeURIComponent(jobId)}/trigger`));
 }
 
 // ============================================================================
@@ -1167,7 +1167,7 @@ export async function getCronGroups(): Promise<ApiResponse<{ groups: CronGroup[]
 }
 
 export async function getCronGroup(groupId: string): Promise<ApiResponse<{ group: CronGroup }>> {
-  return request<{ group: CronGroup }>('GET', orgPath(`/cron-groups/${groupId}`));
+  return request<{ group: CronGroup }>('GET', orgPath(`/cron-groups/${encodeURIComponent(groupId)}`));
 }
 
 export async function createCronGroup(data: {
@@ -1186,11 +1186,11 @@ export async function updateCronGroup(
     isCollapsed?: boolean;
   }
 ): Promise<ApiResponse<{ group: CronGroup }>> {
-  return request<{ group: CronGroup }>('PATCH', orgPath(`/cron-groups/${groupId}`), data);
+  return request<{ group: CronGroup }>('PATCH', orgPath(`/cron-groups/${encodeURIComponent(groupId)}`), data);
 }
 
 export async function deleteCronGroup(groupId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/cron-groups/${groupId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/cron-groups/${encodeURIComponent(groupId)}`));
 }
 
 // ============================================================================
@@ -1224,7 +1224,7 @@ export async function getAlertRules(): Promise<ApiResponse<{ rules: AlertRule[] 
 }
 
 export async function getAlertRule(ruleId: string): Promise<ApiResponse<{ rule: AlertRule }>> {
-  return request<{ rule: AlertRule }>('GET', orgPath(`/alert-rules/${ruleId}`));
+  return request<{ rule: AlertRule }>('GET', orgPath(`/alert-rules/${encodeURIComponent(ruleId)}`));
 }
 
 export async function createAlertRule(data: {
@@ -1247,17 +1247,17 @@ export async function updateAlertRule(
     isActive?: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PATCH', orgPath(`/alert-rules/${ruleId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/alert-rules/${encodeURIComponent(ruleId)}`), data);
 }
 
 export async function deleteAlertRule(ruleId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/alert-rules/${ruleId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/alert-rules/${encodeURIComponent(ruleId)}`));
 }
 
 export async function testAlertRule(
   ruleId: string
 ): Promise<ApiResponse<{ success: boolean; result?: unknown }>> {
-  return request<{ success: boolean; result?: unknown }>('POST', orgPath(`/alert-rules/${ruleId}/test`));
+  return request<{ success: boolean; result?: unknown }>('POST', orgPath(`/alert-rules/${encodeURIComponent(ruleId)}/test`));
 }
 
 // ============================================================================
@@ -1284,7 +1284,7 @@ export async function getNotificationChannels(): Promise<ApiResponse<{ channels:
 export async function getNotificationChannel(
   channelId: string
 ): Promise<ApiResponse<{ channel: NotificationChannel }>> {
-  return request<{ channel: NotificationChannel }>('GET', orgPath(`/notification-channels/${channelId}`));
+  return request<{ channel: NotificationChannel }>('GET', orgPath(`/notification-channels/${encodeURIComponent(channelId)}`));
 }
 
 export async function createNotificationChannel(data: {
@@ -1303,13 +1303,13 @@ export async function updateNotificationChannel(
     isActive?: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PATCH', orgPath(`/notification-channels/${channelId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/notification-channels/${encodeURIComponent(channelId)}`), data);
 }
 
 export async function deleteNotificationChannel(
   channelId: string
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/notification-channels/${channelId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/notification-channels/${encodeURIComponent(channelId)}`));
 }
 
 // ============================================================================
@@ -1381,7 +1381,7 @@ export async function getFilters(options?: {
 }
 
 export async function getFilter(filterId: string): Promise<ApiResponse<{ filter: Filter }>> {
-  return request<{ filter: Filter }>('GET', orgPath(`/filters/${filterId}`));
+  return request<{ filter: Filter }>('GET', orgPath(`/filters/${encodeURIComponent(filterId)}`));
 }
 
 export async function createFilter(data: {
@@ -1409,11 +1409,11 @@ export async function updateFilter(
     logic?: 'AND' | 'OR';
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PATCH', orgPath(`/filters/${filterId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/filters/${encodeURIComponent(filterId)}`), data);
 }
 
 export async function deleteFilter(filterId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/filters/${filterId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/filters/${encodeURIComponent(filterId)}`));
 }
 
 // ============================================================================
@@ -1457,7 +1457,7 @@ export async function getTransforms(options?: {
 }
 
 export async function getTransform(transformId: string): Promise<ApiResponse<{ transform: Transform }>> {
-  return request<{ transform: Transform }>('GET', orgPath(`/transforms/${transformId}`));
+  return request<{ transform: Transform }>('GET', orgPath(`/transforms/${encodeURIComponent(transformId)}`));
 }
 
 export async function createTransform(data: {
@@ -1492,11 +1492,11 @@ export async function updateTransform(
     isActive?: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PATCH', orgPath(`/transforms/${transformId}`), data);
+  return request<{ success: boolean }>('PATCH', orgPath(`/transforms/${encodeURIComponent(transformId)}`), data);
 }
 
 export async function deleteTransform(transformId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/transforms/${transformId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/transforms/${encodeURIComponent(transformId)}`));
 }
 
 export async function testTransform(data: {
@@ -1535,7 +1535,7 @@ export async function getSchemas(): Promise<ApiResponse<{ schemas: Schema[] }>> 
 }
 
 export async function getSchema(schemaId: string): Promise<ApiResponse<{ schema: Schema }>> {
-  return request<{ schema: Schema }>('GET', orgPath(`/schemas/${schemaId}`));
+  return request<{ schema: Schema }>('GET', orgPath(`/schemas/${encodeURIComponent(schemaId)}`));
 }
 
 export async function createSchema(data: {
@@ -1554,11 +1554,11 @@ export async function updateSchema(
     jsonSchema?: Record<string, unknown>;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('PUT', orgPath(`/schemas/${schemaId}`), data);
+  return request<{ success: boolean }>('PUT', orgPath(`/schemas/${encodeURIComponent(schemaId)}`), data);
 }
 
 export async function deleteSchema(schemaId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/schemas/${schemaId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/schemas/${encodeURIComponent(schemaId)}`));
 }
 
 export async function validateAgainstSchema(
@@ -1567,7 +1567,7 @@ export async function validateAgainstSchema(
 ): Promise<ApiResponse<{ valid: boolean; errors?: unknown[] }>> {
   return request<{ valid: boolean; errors?: unknown[] }>(
     'POST',
-    orgPath(`/schemas/${schemaId}/validate`),
+    orgPath(`/schemas/${encodeURIComponent(schemaId)}/validate`),
     { payload: payload as Record<string, unknown> }
   );
 }
@@ -1625,7 +1625,7 @@ export async function getWebhookApplications(options?: {
 }
 
 export async function getWebhookApplication(appId: string): Promise<ApiResponse<{ data: WebhookApplication }>> {
-  return request<{ data: WebhookApplication }>('GET', orgPath(`/webhook-applications/${appId}`));
+  return request<{ data: WebhookApplication }>('GET', orgPath(`/webhook-applications/${encodeURIComponent(appId)}`));
 }
 
 export async function createWebhookApplication(data: {
@@ -1651,11 +1651,11 @@ export async function updateWebhookApplication(
     disabledReason?: string;
   }
 ): Promise<ApiResponse<{ data: WebhookApplication }>> {
-  return request<{ data: WebhookApplication }>('PATCH', orgPath(`/webhook-applications/${appId}`), data);
+  return request<{ data: WebhookApplication }>('PATCH', orgPath(`/webhook-applications/${encodeURIComponent(appId)}`), data);
 }
 
 export async function deleteWebhookApplication(appId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-applications/${appId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-applications/${encodeURIComponent(appId)}`));
 }
 
 // ============================================================================
@@ -1734,7 +1734,7 @@ export async function getWebhookEndpoints(options?: {
 }
 
 export async function getWebhookEndpoint(endpointId: string): Promise<ApiResponse<{ data: WebhookEndpoint }>> {
-  return request<{ data: WebhookEndpoint }>('GET', orgPath(`/webhook-endpoints/${endpointId}`));
+  return request<{ data: WebhookEndpoint }>('GET', orgPath(`/webhook-endpoints/${encodeURIComponent(endpointId)}`));
 }
 
 export async function createWebhookEndpoint(data: {
@@ -1770,11 +1770,11 @@ export async function updateWebhookEndpoint(
     ackTimeoutSeconds?: number;
   }
 ): Promise<ApiResponse<{ data: WebhookEndpoint }>> {
-  return request<{ data: WebhookEndpoint }>('PATCH', orgPath(`/webhook-endpoints/${endpointId}`), data);
+  return request<{ data: WebhookEndpoint }>('PATCH', orgPath(`/webhook-endpoints/${encodeURIComponent(endpointId)}`), data);
 }
 
 export async function deleteWebhookEndpoint(endpointId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-endpoints/${endpointId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-endpoints/${encodeURIComponent(endpointId)}`));
 }
 
 export async function rotateWebhookEndpointSecret(
@@ -1783,7 +1783,7 @@ export async function rotateWebhookEndpointSecret(
 ): Promise<ApiResponse<{ secret: string; previousSecretExpiresAt: string; secretVersion: number }>> {
   return request<{ secret: string; previousSecretExpiresAt: string; secretVersion: number }>(
     'POST',
-    orgPath(`/webhook-endpoints/${endpointId}/rotate-secret`),
+    orgPath(`/webhook-endpoints/${encodeURIComponent(endpointId)}/rotate-secret`),
     gracePeriodSeconds !== undefined ? { gracePeriodSeconds } : {}
   );
 }
@@ -1793,7 +1793,7 @@ export async function resetWebhookEndpointCircuit(
 ): Promise<ApiResponse<{ success: boolean; circuitState: string }>> {
   return request<{ success: boolean; circuitState: string }>(
     'POST',
-    orgPath(`/webhook-endpoints/${endpointId}/reset-circuit`)
+    orgPath(`/webhook-endpoints/${encodeURIComponent(endpointId)}/reset-circuit`)
   );
 }
 
@@ -1857,7 +1857,7 @@ export async function getWebhookSubscriptions(options?: {
 export async function getWebhookSubscription(
   subscriptionId: string
 ): Promise<ApiResponse<{ data: WebhookSubscription }>> {
-  return request<{ data: WebhookSubscription }>('GET', orgPath(`/webhook-subscriptions/${subscriptionId}`));
+  return request<{ data: WebhookSubscription }>('GET', orgPath(`/webhook-subscriptions/${encodeURIComponent(subscriptionId)}`));
 }
 
 export async function createWebhookSubscription(data: {
@@ -1882,11 +1882,11 @@ export async function updateWebhookSubscription(
     isEnabled?: boolean;
   }
 ): Promise<ApiResponse<{ data: WebhookSubscription }>> {
-  return request<{ data: WebhookSubscription }>('PATCH', orgPath(`/webhook-subscriptions/${subscriptionId}`), data);
+  return request<{ data: WebhookSubscription }>('PATCH', orgPath(`/webhook-subscriptions/${encodeURIComponent(subscriptionId)}`), data);
 }
 
 export async function deleteWebhookSubscription(subscriptionId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-subscriptions/${subscriptionId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/webhook-subscriptions/${encodeURIComponent(subscriptionId)}`));
 }
 
 // ============================================================================
@@ -1945,7 +1945,7 @@ export async function getEventTypes(options?: {
 }
 
 export async function getEventType(eventTypeId: string): Promise<ApiResponse<{ data: EventType }>> {
-  return request<{ data: EventType }>('GET', orgPath(`/event-types/${eventTypeId}`));
+  return request<{ data: EventType }>('GET', orgPath(`/event-types/${encodeURIComponent(eventTypeId)}`));
 }
 
 export async function createEventType(data: {
@@ -1976,11 +1976,11 @@ export async function updateEventType(
     isPublic?: boolean;
   }
 ): Promise<ApiResponse<{ data: EventType }>> {
-  return request<{ data: EventType }>('PATCH', orgPath(`/event-types/${eventTypeId}`), data);
+  return request<{ data: EventType }>('PATCH', orgPath(`/event-types/${encodeURIComponent(eventTypeId)}`), data);
 }
 
 export async function deleteEventType(eventTypeId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/event-types/${eventTypeId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/event-types/${encodeURIComponent(eventTypeId)}`));
 }
 
 // ============================================================================
@@ -2106,11 +2106,11 @@ export async function getOutboundMessages(options?: {
 }
 
 export async function getOutboundMessage(messageId: string): Promise<ApiResponse<{ data: OutboundMessage }>> {
-  return request<{ data: OutboundMessage }>('GET', orgPath(`/outbound-messages/${messageId}`));
+  return request<{ data: OutboundMessage }>('GET', orgPath(`/outbound-messages/${encodeURIComponent(messageId)}`));
 }
 
 export async function getOutboundMessageAttempts(messageId: string): Promise<ApiResponse<{ data: OutboundAttempt[] }>> {
-  return request<{ data: OutboundAttempt[] }>('GET', orgPath(`/outbound-messages/${messageId}/attempts`));
+  return request<{ data: OutboundAttempt[] }>('GET', orgPath(`/outbound-messages/${encodeURIComponent(messageId)}/attempts`));
 }
 
 export async function replayOutboundMessage(
@@ -2118,7 +2118,7 @@ export async function replayOutboundMessage(
 ): Promise<ApiResponse<{ data: { originalMessageId: string; newMessageId: string; status: string } }>> {
   return request<{ data: { originalMessageId: string; newMessageId: string; status: string } }>(
     'POST',
-    orgPath(`/outbound-messages/${messageId}/replay`)
+    orgPath(`/outbound-messages/${encodeURIComponent(messageId)}/replay`)
   );
 }
 
@@ -2200,7 +2200,7 @@ export async function createApiKey(data: {
 }
 
 export async function deleteApiKey(keyId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request('DELETE', orgPath(`/api-keys/${keyId}`));
+  return request('DELETE', orgPath(`/api-keys/${encodeURIComponent(keyId)}`));
 }
 
 // ============================================================================
@@ -2238,7 +2238,7 @@ export async function getRedactionPolicies(
 export async function getRedactionPolicy(
   policyId: string
 ): Promise<ApiResponse<{ policy: RedactionPolicy }>> {
-  return request('GET', orgPath(`/redaction-policies/${policyId}`));
+  return request('GET', orgPath(`/redaction-policies/${encodeURIComponent(policyId)}`));
 }
 
 export async function createRedactionPolicy(data: {
@@ -2260,13 +2260,13 @@ export async function updateRedactionPolicy(
     isActive: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request('PUT', orgPath(`/redaction-policies/${policyId}`), data as unknown as Record<string, unknown>);
+  return request('PUT', orgPath(`/redaction-policies/${encodeURIComponent(policyId)}`), data as unknown as Record<string, unknown>);
 }
 
 export async function deleteRedactionPolicy(
   policyId: string
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request('DELETE', orgPath(`/redaction-policies/${policyId}`));
+  return request('DELETE', orgPath(`/redaction-policies/${encodeURIComponent(policyId)}`));
 }
 
 export async function previewRedactionPolicy(data: {
@@ -2325,7 +2325,7 @@ export async function getScheduledSends(options?: {
 }
 
 export async function getScheduledSend(id: string): Promise<ApiResponse<{ scheduledSend: ScheduledSend }>> {
-  return request('GET', orgPath(`/scheduled-sends/${id}`));
+  return request('GET', orgPath(`/scheduled-sends/${encodeURIComponent(id)}`));
 }
 
 export async function createScheduledSend(data: {
@@ -2356,17 +2356,17 @@ export async function updateScheduledSend(
     maxAttempts: number;
   }>
 ): Promise<ApiResponse<{ scheduledSend: ScheduledSend }>> {
-  return request('PATCH', orgPath(`/scheduled-sends/${id}`), data as unknown as Record<string, unknown>);
+  return request('PATCH', orgPath(`/scheduled-sends/${encodeURIComponent(id)}`), data as unknown as Record<string, unknown>);
 }
 
 export async function cancelScheduledSend(id: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request('DELETE', orgPath(`/scheduled-sends/${id}`));
+  return request('DELETE', orgPath(`/scheduled-sends/${encodeURIComponent(id)}`));
 }
 
 export async function sendScheduledSendNow(
   id: string
 ): Promise<ApiResponse<{ success: boolean; responseStatus?: number; latencyMs?: number; error?: string }>> {
-  return request('POST', orgPath(`/scheduled-sends/${id}/send-now`));
+  return request('POST', orgPath(`/scheduled-sends/${encodeURIComponent(id)}/send-now`));
 }
 
 // ============================================================================
@@ -2393,7 +2393,7 @@ export async function getWebhookEndpointAnalytics(
   timeRange?: WebhookAnalyticsTimeRange
 ): Promise<ApiResponse<{ data: unknown }>> {
   const qs = timeRange ? `?timeRange=${encodeURIComponent(timeRange)}` : '';
-  return request('GET', orgPath(`/webhooks/analytics/endpoints/${endpointId}${qs}`));
+  return request('GET', orgPath(`/webhooks/analytics/endpoints/${encodeURIComponent(endpointId)}${qs}`));
 }
 
 // ============================================================================
@@ -2445,7 +2445,7 @@ export async function createBin(): Promise<ApiResponse<BinSummary>> {
 export async function getBin(
   binId: string
 ): Promise<ApiResponse<{ bin: BinDetail; events: BinEventSummary[] }>> {
-  return request('GET', `/api/bin/${binId}`);
+  return request('GET', `/api/bin/${encodeURIComponent(binId)}`);
 }
 
 export async function getBinEvents(
@@ -2456,21 +2456,21 @@ export async function getBinEvents(
   if (options?.limit) params.set('limit', String(options.limit));
   if (options?.offset) params.set('offset', String(options.offset));
   const qs = params.toString();
-  return request('GET', `/api/bin/${binId}/events${qs ? `?${qs}` : ''}`);
+  return request('GET', `/api/bin/${encodeURIComponent(binId)}/events${qs ? `?${qs}` : ''}`);
 }
 
 export async function getBinEvent(
   binId: string,
   eventId: string
 ): Promise<ApiResponse<BinEventDetail>> {
-  return request('GET', `/api/bin/${binId}/events/${eventId}`);
+  return request('GET', `/api/bin/${encodeURIComponent(binId)}/events/${encodeURIComponent(eventId)}`);
 }
 
 export async function updateBinResponse(
   binId: string,
   data: { statusCode?: number; headers?: Record<string, string>; body?: string }
 ): Promise<ApiResponse<{ ok: boolean; statusCode: number; headers: Record<string, string> | null; body: string | null }>> {
-  return request('PATCH', `/api/bin/${binId}/response`, data as unknown as Record<string, unknown>);
+  return request('PATCH', `/api/bin/${encodeURIComponent(binId)}/response`, data as unknown as Record<string, unknown>);
 }
 
 // ============================================================================
@@ -2547,7 +2547,7 @@ export async function getApiPollers(): Promise<ApiResponse<{ apiPollers: ApiPoll
 }
 
 export async function getApiPoller(pollerId: string): Promise<ApiResponse<{ apiPoller: ApiPoller }>> {
-  return request<{ apiPoller: ApiPoller }>('GET', orgPath(`/api-pollers/${pollerId}`));
+  return request<{ apiPoller: ApiPoller }>('GET', orgPath(`/api-pollers/${encodeURIComponent(pollerId)}`));
 }
 
 export async function createApiPoller(data: {
@@ -2586,15 +2586,15 @@ export async function updateApiPoller(
     isActive?: boolean;
   }
 ): Promise<ApiResponse<{ apiPoller: ApiPoller }>> {
-  return request<{ apiPoller: ApiPoller }>('PATCH', orgPath(`/api-pollers/${pollerId}`), data);
+  return request<{ apiPoller: ApiPoller }>('PATCH', orgPath(`/api-pollers/${encodeURIComponent(pollerId)}`), data);
 }
 
 export async function deleteApiPoller(pollerId: string): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', orgPath(`/api-pollers/${pollerId}`));
+  return request<{ success: boolean }>('DELETE', orgPath(`/api-pollers/${encodeURIComponent(pollerId)}`));
 }
 
 export async function triggerApiPoller(pollerId: string): Promise<ApiResponse<{ result: ApiPollerTriggerResult }>> {
-  return request<{ result: ApiPollerTriggerResult }>('POST', orgPath(`/api-pollers/${pollerId}/trigger`));
+  return request<{ result: ApiPollerTriggerResult }>('POST', orgPath(`/api-pollers/${encodeURIComponent(pollerId)}/trigger`));
 }
 
 // ============================================================================
@@ -2637,7 +2637,7 @@ export interface OperationalWebhookLog {
 }
 
 function opWebhookPath(applicationId: string, suffix = ''): string {
-  return orgPath(`/applications/${applicationId}/operational-webhooks${suffix}`);
+  return orgPath(`/applications/${encodeURIComponent(applicationId)}/operational-webhooks${suffix}`);
 }
 
 export async function getOperationalWebhooks(
@@ -2650,7 +2650,7 @@ export async function getOperationalWebhook(
   applicationId: string,
   webhookId: string
 ): Promise<ApiResponse<{ data: OperationalWebhook }>> {
-  return request<{ data: OperationalWebhook }>('GET', opWebhookPath(applicationId, `/${webhookId}`));
+  return request<{ data: OperationalWebhook }>('GET', opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}`));
 }
 
 export async function createOperationalWebhook(
@@ -2686,14 +2686,14 @@ export async function updateOperationalWebhook(
     isEnabled?: boolean;
   }
 ): Promise<ApiResponse<{ data: OperationalWebhook }>> {
-  return request<{ data: OperationalWebhook }>('PATCH', opWebhookPath(applicationId, `/${webhookId}`), data);
+  return request<{ data: OperationalWebhook }>('PATCH', opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}`), data);
 }
 
 export async function deleteOperationalWebhook(
   applicationId: string,
   webhookId: string
 ): Promise<ApiResponse<{ success: boolean }>> {
-  return request<{ success: boolean }>('DELETE', opWebhookPath(applicationId, `/${webhookId}`));
+  return request<{ success: boolean }>('DELETE', opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}`));
 }
 
 export async function getOperationalWebhookLogs(
@@ -2702,7 +2702,7 @@ export async function getOperationalWebhookLogs(
   limit?: number
 ): Promise<ApiResponse<{ data: OperationalWebhookLog[] }>> {
   const query = limit ? `?limit=${limit}` : '';
-  return request<{ data: OperationalWebhookLog[] }>('GET', opWebhookPath(applicationId, `/${webhookId}/logs${query}`));
+  return request<{ data: OperationalWebhookLog[] }>('GET', opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}/logs${query}`));
 }
 
 export async function testOperationalWebhook(
@@ -2711,7 +2711,7 @@ export async function testOperationalWebhook(
 ): Promise<ApiResponse<{ success: boolean; sent: number; failed: number; message: string }>> {
   return request<{ success: boolean; sent: number; failed: number; message: string }>(
     'POST',
-    opWebhookPath(applicationId, `/${webhookId}/test`)
+    opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}/test`)
   );
 }
 
@@ -2721,7 +2721,7 @@ export async function rotateOperationalWebhookSecret(
 ): Promise<ApiResponse<{ data: { secret: string }; warning: string }>> {
   return request<{ data: { secret: string }; warning: string }>(
     'POST',
-    opWebhookPath(applicationId, `/${webhookId}/rotate-secret`)
+    opWebhookPath(applicationId, `/${encodeURIComponent(webhookId)}/rotate-secret`)
   );
 }
 
@@ -2757,12 +2757,12 @@ export interface PublicCatalogEventTypeDetail {
 export async function getPublicCatalog(
   orgSlug: string
 ): Promise<ApiResponse<{ organization: { name: string; slug: string }; eventTypes: PublicCatalogEventTypeSummary[] }>> {
-  return request('GET', `/api/event-catalog/${orgSlug}`);
+  return request('GET', `/api/event-catalog/${encodeURIComponent(orgSlug)}`);
 }
 
 export async function getPublicCatalogEventType(
   orgSlug: string,
   eventTypeName: string
 ): Promise<ApiResponse<{ organization: { name: string; slug: string }; eventType: PublicCatalogEventTypeDetail }>> {
-  return request('GET', `/api/event-catalog/${orgSlug}/${eventTypeName}`);
+  return request('GET', `/api/event-catalog/${encodeURIComponent(orgSlug)}/${encodeURIComponent(eventTypeName)}`);
 }

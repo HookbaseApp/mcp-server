@@ -11,7 +11,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // column, so a slug passes validation and fails the insert. Resolve a slug to its id here first.
 async function resolveSourceId(idOrSlug: string): Promise<{ id: string } | { error: string }> {
   if (!idOrSlug || UUID_RE.test(idOrSlug)) return { id: idOrSlug };
-  const result = await api.getSource(encodeURIComponent(idOrSlug));
+  const result = await api.getSource(idOrSlug);
   if (result.error || !result.data?.source) {
     return { error: result.error ?? `Source not found: ${idOrSlug}` };
   }
@@ -117,7 +117,7 @@ export const routeTools = [
     name: 'hookbase_create_route',
     description: 'Create a new route connecting one source to one destination — this is what actually causes webhooks to be forwarded; a source and destination alone deliver nothing. The route is active immediately (is_active defaults to true) and starts matching newly incoming webhooks right away, not events already received before it existed. Optionally scope which webhooks are forwarded with filter_id (an existing, reusable filter) or filter_conditions (a one-off inline filter — pass at most one of the two), and reshape the payload in flight with transform_id. When multiple routes match the same event, priority controls delivery order (lower number = higher priority). A route whose destination or failover is a bridge destination needs the events:send permission. ' + SHADOW_ROUTE_NOTE,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-    routes: ['POST /routes'],
+    routes: ['POST /routes', 'GET /sources/:id'],
     inputSchema: z.object({
       name: z.string().describe('Display name for the route'),
       source_id: z.string().describe('Source ID or slug of the source to receive webhooks from'),
@@ -190,7 +190,7 @@ export const routeTools = [
     name: 'hookbase_update_route',
     description: 'Update an existing route\'s source, destination, filter, transform, priority, active state, hold setting, or a shadow route\'s sample rate. Only the fields you provide are changed; omitted fields keep their current value. Changing source_id or destination_id repoints the route immediately, affecting the next incoming webhook — it does not retroactively re-deliver past events. A route\'s mode (live or shadow) is its destination\'s purpose and never changes: a destination_id of the other purpose is refused (409 ROUTE_PURPOSE_CONFLICT), so create a new route instead. Set is_active=false to pause forwarding without deleting the route or losing its delivery history; use hookbase_delete_route only when you want the route gone permanently. Changing the source, destination, failovers or transform needs the events:send permission when the route delivers to a bridge destination after the change (moving a route off a bridge does not). Returns only a confirmation — call hookbase_get_route to read the result.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-    routes: ['PATCH /routes/:id'],
+    routes: ['PATCH /routes/:id', 'GET /sources/:id'],
     inputSchema: z.object({
       route_id: z.string().describe('The ID of the route to update'),
       name: z.string().optional().describe('New display name'),
