@@ -35,6 +35,7 @@ import {
   RESOURCE_SCOPE_LEVEL,
   scopesForLevel,
   toolScopeLevel,
+  oauthToolAvailable,
   type ScopeLevel,
 } from '../oauth/scopes.js';
 import { AuthError, extractApiKey, resolveConfig } from './auth.js';
@@ -119,7 +120,9 @@ function scopedToolList(granted: readonly string[]): ToolListEntry[] {
   if (!level) return [];
   let list = scopedToolListCache.get(level);
   if (!list) {
-    list = toolList().filter((entry) => grantCovers(scopesForLevel(level), toolScopeLevel(entry.name)));
+    list = toolList().filter(
+      (entry) => oauthToolAvailable(entry.name) && grantCovers(scopesForLevel(level), toolScopeLevel(entry.name)),
+    );
     scopedToolListCache.set(level, list);
   }
   return list;
@@ -290,6 +293,14 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession): Promise<objec
         return rpcError(msg.id, INVALID_PARAMS, `Unknown tool: ${name ?? '(none)'}`);
       }
 
+      if (session.kind === 'oauth' && !oauthToolAvailable(tool.name)) {
+        // No scope would help, so this is not an insufficient_scope challenge.
+        return rpcError(
+          msg.id,
+          INVALID_PARAMS,
+          `${tool.name} is not available over an OAuth connection: managing API keys and other credentials needs a person signed in to the Hookbase dashboard.`,
+        );
+      }
       const refused = scopeRefusal(session, msg.id, toolScopeLevel(tool.name), tool.name);
       if (refused) return refused;
 

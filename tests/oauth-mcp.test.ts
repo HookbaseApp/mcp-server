@@ -3,7 +3,7 @@ import { handleOAuthMcp } from '../src/oauth/mcp.js';
 import { MAX_OAUTH_BATCH } from '../src/http/handler.js';
 import worker from '../src/worker.js';
 import { allTools } from '../src/tools/index.js';
-import { TOOL_SCOPE_LEVELS } from '../src/oauth/scopes.js';
+import { OAUTH_UNAVAILABLE_TOOLS, TOOL_SCOPE_LEVELS } from '../src/oauth/scopes.js';
 import type { Env, OAuthProps } from '../src/oauth/env.js';
 import { ISSUER, json, limiter, mcpPost, oauthEnv, rpc, scriptedBinding } from './helpers/oauth-env.js';
 
@@ -52,11 +52,13 @@ describe('OAuth /mcp sessions', () => {
       counts[scopes.join(' ')] = tools.length;
       const allowed = scopes.length === 1 ? ['read'] : scopes.length === 2 ? ['read', 'write'] : ['read', 'write', 'delete'];
       for (const t of tools) expect(allowed).toContain(TOOL_SCOPE_LEVELS[t.name]);
+      for (const t of tools) expect(OAUTH_UNAVAILABLE_TOOLS).not.toContain(t.name);
     }
-    const level = (l: string) => Object.values(TOOL_SCOPE_LEVELS).filter((v) => v === l).length;
+    const level = (l: string) =>
+      Object.entries(TOOL_SCOPE_LEVELS).filter(([name, v]) => v === l && !OAUTH_UNAVAILABLE_TOOLS.includes(name)).length;
     expect(counts['read']).toBe(level('read'));
     expect(counts['read write']).toBe(level('read') + level('write'));
-    expect(counts['read write delete']).toBe(allTools.length);
+    expect(counts['read write delete']).toBe(allTools.length - OAUTH_UNAVAILABLE_TOOLS.length);
   });
 
   it('lists nothing for a grant without read', async () => {
@@ -76,6 +78,24 @@ describe('OAuth /mcp sessions', () => {
     expect(binding.calls[0].url).toBe('https://api.hookbase.app/api/organizations/org-1/sources');
     expect(binding.calls[0].authorization).toBe(`Bearer ${UPSTREAM_KEY}`);
     expect(binding.calls.some((c) => c.url.includes('/auth/me'))).toBe(false);
+  });
+
+  it('hides and refuses the tools no OAuth connection may use, whatever its scopes', async () => {
+    for (const scopes of [['read'], ['read', 'write', 'delete']]) {
+      const binding = api();
+      const { env } = envWith(binding);
+      for (const name of OAUTH_UNAVAILABLE_TOOLS) {
+        const res = await handleOAuthMcp(call(name, { name: 'k', key_id: 'key_1', id: 'key_1' }), env, ctxFor(scopes));
+        // Not a scope challenge: no grant would help.
+        expect(res.status, name).toBe(200);
+        expect(res.headers.get('WWW-Authenticate')).toBeNull();
+        const body = await res.json();
+        expect(body.error.code).toBe(-32602);
+        expect(body.error.message).toContain(`${name} is not available over an OAuth connection`);
+        expect(body.error.message).toContain('dashboard');
+      }
+      expect(binding.calls).toHaveLength(0);
+    }
   });
 
   it('refuses a path-injecting id before any request is made (the review\'s probe)', async () => {

@@ -13,6 +13,7 @@
  */
 
 import levels from './tool-scopes.json' with { type: 'json' };
+import unavailable from './oauth-unavailable-tools.json' with { type: 'json' };
 
 export type ScopeLevel = 'read' | 'write' | 'delete';
 
@@ -23,6 +24,21 @@ export const OAUTH_SCOPES: readonly ScopeLevel[] = ['read', 'write', 'delete'];
 export const TOOL_SCOPE_LEVELS: Readonly<Record<string, ScopeLevel>> = Object.freeze(
   levels as Record<string, ScopeLevel>,
 );
+
+/**
+ * Tools an OAuth connection never gets, whatever its scopes: credential management (creating or
+ * deleting API keys, and whatever else the API refuses to `mcp`-kind keys) needs a person signed
+ * in to the dashboard. Hidden from tools/list and refused on tools/call. Listed in
+ * oauth-unavailable-tools.json; every entry must also have a level in tool-scopes.json (the test
+ * checks both), and an API-key session is not affected.
+ */
+export const OAUTH_UNAVAILABLE_TOOLS: readonly string[] = Object.freeze([...(unavailable as string[])]);
+const unavailableSet = new Set(OAUTH_UNAVAILABLE_TOOLS);
+
+/** Whether an OAuth session may list and call `toolName` at all (its scope is checked separately). */
+export function oauthToolAvailable(toolName: string): boolean {
+  return !unavailableSet.has(toolName);
+}
 
 /** Resources (resources/list, resources/read, resources/templates/list) need this. */
 export const RESOURCE_SCOPE_LEVEL: ScopeLevel = 'read';

@@ -39,4 +39,4 @@ export function parseToolArgs(
  * The OAuth scope each tool needs (`read`, `write` or `delete`), by tool name: the highest API
  * scope across its routes. The API pins this against its IAM route map.
  */
-export { TOOL_SCOPE_LEVELS, type ScopeLevel } from './oauth/scopes.js';
+export { TOOL_SCOPE_LEVELS, OAUTH_UNAVAILABLE_TOOLS, type ScopeLevel } from './oauth/scopes.js';

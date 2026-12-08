@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { allTools } from '../src/tools/index.js';
-import { TOOL_SCOPE_LEVELS as CATALOG_LEVELS } from '../src/catalog.js';
+import { TOOL_SCOPE_LEVELS as CATALOG_LEVELS, OAUTH_UNAVAILABLE_TOOLS as CATALOG_UNAVAILABLE } from '../src/catalog.js';
 import {
   OAUTH_SCOPES,
+  OAUTH_UNAVAILABLE_TOOLS,
+  oauthToolAvailable,
   TOOL_SCOPE_LEVELS,
   grantCovers,
   grantLevel,
@@ -54,6 +56,37 @@ describe('OAuth tool scope levels', () => {
   it('treats an unknown tool as delete, the most restrictive', () => {
     expect(toolScopeLevel('hookbase_not_a_tool')).toBe('delete');
     expect(toolScopeLevel('__proto__')).toBe('delete');
+  });
+});
+
+describe('tools unavailable to OAuth connections', () => {
+  it('lists only registered tools, each with a scope level too', () => {
+    const names = new Set(allTools.map((t) => t.name));
+    for (const name of OAUTH_UNAVAILABLE_TOOLS) {
+      expect(names.has(name), name).toBe(true);
+      expect(Object.hasOwn(TOOL_SCOPE_LEVELS, name), name).toBe(true);
+    }
+    expect(new Set(OAUTH_UNAVAILABLE_TOOLS).size).toBe(OAUTH_UNAVAILABLE_TOOLS.length);
+  });
+
+  it('holds the API-key management tools', () => {
+    expect([...OAUTH_UNAVAILABLE_TOOLS].sort()).toEqual(['hookbase_create_api_key', 'hookbase_delete_api_key']);
+    expect(oauthToolAvailable('hookbase_delete_api_key')).toBe(false);
+    expect(oauthToolAvailable('hookbase_list_api_keys')).toBe(true);
+    expect(oauthToolAvailable('hookbase_delete_source')).toBe(true);
+  });
+
+  // A new tool that changes credentials or access must be classified here before it ships.
+  it('includes every tool that creates, changes or deletes API keys, IAM, SSO, members or invites', () => {
+    const credentialRoute = /^(POST|PUT|PATCH|DELETE) \/(api\/organizations\/:[^/]+\/)?(api-keys|iam|policies|policy-attachments|sso|members|invites|invitations)(\/|$)/;
+    const credentialTools = allTools.filter((t) => t.routes.some((r) => credentialRoute.test(r))).map((t) => t.name).sort();
+    expect(credentialTools.filter((name) => oauthToolAvailable(name))).toEqual([]);
+    expect(credentialTools).toEqual(['hookbase_create_api_key', 'hookbase_delete_api_key']);
+  });
+
+  it('is exported from ./catalog for the API to pin', () => {
+    expect(CATALOG_UNAVAILABLE).toBe(OAUTH_UNAVAILABLE_TOOLS);
+    expect(Object.isFrozen(CATALOG_UNAVAILABLE)).toBe(true);
   });
 });
 
