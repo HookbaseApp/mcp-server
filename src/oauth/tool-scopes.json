@@ -65,6 +65,7 @@
   "hookbase_get_outbound_message": "read",
   "hookbase_get_outbound_stats": "read",
   "hookbase_get_provider": "read",
+  "hookbase_get_provider_sample_payload": "read",
   "hookbase_get_public_catalog": "read",
   "hookbase_get_public_catalog_event_type": "read",
   "hookbase_get_redaction_policy": "read",
@@ -74,6 +75,7 @@
   "hookbase_get_source": "read",
   "hookbase_get_source_connection": "read",
   "hookbase_get_source_pending_verification": "write",
+  "hookbase_get_source_schema_baseline": "read",
   "hookbase_get_source_verify_token": "write",
   "hookbase_get_subscription": "read",
   "hookbase_get_transform": "read",
@@ -112,6 +114,7 @@
   "hookbase_list_transforms": "read",
   "hookbase_list_tunnels": "read",
   "hookbase_preview_redaction_policy": "write",
+  "hookbase_pull_fixtures": "read",
   "hookbase_replay_cluster": "write",
   "hookbase_replay_delivery": "write",
   "hookbase_replay_message": "write",
@@ -155,5 +158,6 @@
   "hookbase_update_subscription": "write",
   "hookbase_update_transform": "write",
   "hookbase_validate_against_schema": "read",
-  "hookbase_verify_signature": "read"
+  "hookbase_verify_signature": "read",
+  "hookbase_wait_for_event": "read"
 }

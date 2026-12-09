@@ -620,7 +620,7 @@ export const sourceTools = [
     handler: async (args: { source_id: string }) => {
       // The baseline route takes the source's id only, so look the source up first: that resolves a
       // slug, and checks the source exists, with the same answer for an id.
-      const found = await api.getSource(encodeURIComponent(args.source_id));
+      const found = await api.getSource(args.source_id);
       if (found.error) {
         return api.toolError(found);
       }
