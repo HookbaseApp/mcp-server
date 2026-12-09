@@ -24,6 +24,9 @@ const COMPUTE_ONLY = new Set([
   'POST /testing/signature/verify',
   'POST /schemas/:id/validate',
   'POST /redaction-policies/preview',
+  // Renders scrubbed fixtures. It writes an audit-log entry and nothing else, as the GET
+  // /destinations/:id/reveal-secret behind read-only hookbase_reveal_destination_secret does.
+  'POST /destinations/:id/fixtures',
 ]);
 
 const DESTRUCTIVE_PREFIXES = ['update_', 'delete_', 'cancel_', 'rotate_', 'adopt_', 'disconnect_', 'set_', 'reset_'];

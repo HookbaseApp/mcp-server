@@ -68,7 +68,7 @@ export const providerCatalogTools = [
   },
   {
     name: 'hookbase_get_provider',
-    description: 'Get one catalog provider\'s full setup detail: hookbaseProvider (the provider value for hookbase_create_source), signatureVerification (algorithm, headerName, kind, secretSource, secretLabel — the vendor\'s own name for the credential, secretInstruction — where the user copies it from or pastes it into, secretPlaceholder, secretFormat, secretAfterRegistration, and verifyToken {label, instruction} for Meta/WhatsApp, whose create response returns a verify token the user enters in Meta), setupGuide steps, docsUrl, ipRanges, and the event type names. ' + SECRET_SOURCE_DESC,
+    description: 'Get one catalog provider\'s full setup detail: hookbaseProvider (the provider value for hookbase_create_source), signatureVerification (algorithm, headerName, kind, secretSource, secretLabel — the vendor\'s own name for the credential, secretInstruction — where the user copies it from or pastes it into, secretPlaceholder, secretFormat, secretAfterRegistration, and verifyToken {label, instruction} for Meta/WhatsApp, whose create response returns a verify token the user enters in Meta), setupGuide steps, docsUrl, ipRanges, and the event type names (hookbase_get_provider_sample_payload returns an event type\'s sample payload). ' + SECRET_SOURCE_DESC,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /api/catalog/providers/:provider'],
     inputSchema: z.object({
@@ -94,6 +94,49 @@ export const providerCatalogTools = [
           ipRanges: p.ipRanges ?? null,
           eventTypes: (p.eventTypes ?? []).map(e => e.type),
         } : null,
+      };
+    },
+  },
+  {
+    name: 'hookbase_get_provider_sample_payload',
+    description: 'Get the catalog\'s sample payload for one of a provider\'s event types: an example of the JSON body the vendor sends, for writing a transform, filter or schema, or a test, before any real event has arrived. '
+      + 'It is static catalog data, not a real event: ids and values are placeholders, and a vendor\'s real payloads can carry more fields. '
+      + 'Only some event types have a sample; asking for one without a sample returns an error that lists eventTypesWithSamples. '
+      + 'For the shape of the events a source actually receives, see hookbase_get_source_schema_baseline; to send a sample through a route, see hookbase_send_event.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    routes: ['GET /api/catalog/providers/:provider'],
+    inputSchema: z.object({
+      provider_id: z.string().describe('Catalog provider id from hookbase_list_providers (e.g. "stripe", "github")'),
+      event_type: z.string().describe('The event type, exactly as hookbase_get_provider lists it (e.g. "charge.succeeded")'),
+    }).strict(),
+    handler: async (args: { provider_id: string; event_type: string }) => {
+      const result = await api.getProvider(args.provider_id);
+      if (result.error) {
+        return api.toolError(result);
+      }
+      const p = result.data?.provider;
+      if (!p) {
+        return { error: 'Provider not found' };
+      }
+      const samples = p.samplePayloads ?? {};
+      const eventTypesWithSamples = Object.keys(samples);
+      const payload = Object.prototype.hasOwnProperty.call(samples, args.event_type) ? samples[args.event_type] : undefined;
+      if (payload === undefined) {
+        const known = (p.eventTypes ?? []).some(e => e.type === args.event_type);
+        return {
+          error: known
+            ? `The catalog has no sample payload for ${p.id} event type "${args.event_type}"`
+            : `${p.id} has no event type "${args.event_type}" in the catalog`,
+          eventTypesWithSamples,
+        };
+      }
+      return {
+        providerId: p.id,
+        providerName: p.name,
+        eventType: args.event_type,
+        description: (p.eventTypes ?? []).find(e => e.type === args.event_type)?.description ?? null,
+        payload,
+        note: 'Static example from the catalog, not a real event: values are placeholders.',
       };
     },
   },

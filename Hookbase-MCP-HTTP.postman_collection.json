@@ -685,6 +685,39 @@
             "description": "Make the pending verification token the source's signing secret."
           },
           "response": []
+        },
+        {
+          "name": "hookbase_get_source_schema_baseline",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_get_source_schema_baseline\",\n    \"arguments\": {\n      \"source_id\": \"{{source_id}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "The payload schema inferred from the events a source receives (field names and types only), the declared schema if any, and drift state. Pro and Business."
+          },
+          "response": []
         }
       ]
     },
@@ -754,6 +787,39 @@
               ]
             },
             "description": "Full setup detail for one catalog provider."
+          },
+          "response": []
+        },
+        {
+          "name": "hookbase_get_provider_sample_payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_get_provider_sample_payload\",\n    \"arguments\": {\n      \"provider_id\": \"stripe\",\n      \"event_type\": \"charge.succeeded\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "The catalog's sample payload for one provider event type (static example data)."
           },
           "response": []
         }
@@ -958,6 +1024,39 @@
               ]
             },
             "description": "Send a synthetic test event to a destination."
+          },
+          "response": []
+        },
+        {
+          "name": "hookbase_pull_fixtures",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_pull_fixtures\",\n    \"arguments\": {\n      \"destination_id\": \"{{destination_id}}\",\n      \"mode\": \"events\",\n      \"event_types\": [\n        \"invoice.*\"\n      ],\n      \"limit\": 5,\n      \"scrub\": [\n        {\n          \"path\": \"data.items[*].owner\",\n          \"kind\": \"name\"\n        }\n      ]\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Scrubbed test fixtures for an HTTP destination: the requests Hookbase would send it, with personal data and secrets replaced by fakes. Events mode needs events:export and a Pro or Business plan; mode catalog uses the provider catalog's samples. 503 FIXTURE_SCRUB_UNAVAILABLE when scrubbing isn't configured."
           },
           "response": []
         }
@@ -1267,6 +1366,39 @@
               ]
             },
             "description": "Get a ready-to-run cURL command that replays this event's original request."
+          },
+          "response": []
+        },
+        {
+          "name": "hookbase_wait_for_event",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"hookbase_wait_for_event\",\n    \"arguments\": {\n      \"source_id\": \"{{source_id}}\",\n      \"event_type\": \"invoice.*\",\n      \"timeout_seconds\": 20\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/mcp",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            },
+            "description": "Wait up to 25 seconds for the next matching event (or, with statuses / event_id, delivery change). Returns metadata only, or matched: false with a cursor to pass as since on the next call."
           },
           "response": []
         }
