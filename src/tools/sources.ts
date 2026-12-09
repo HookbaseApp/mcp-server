@@ -603,4 +603,42 @@ export const sourceTools = [
       };
     },
   },
+  {
+    name: 'hookbase_get_source_schema_baseline',
+    description: 'Get the payload schema Hookbase has learned for a source: the shape of the webhooks it actually receives, for writing a transform, filter or schema without reading raw payloads. '
+      + 'inferredSchema is JSON Schema-like (type, properties, required, items, format) and holds field names and types only, never values. '
+      + 'It is one schema per source, merged across all its event types; the drift sampler rebuilds it hourly from up to 100 recent payloads (sampleSize), '
+      + 'so it is null until the sampler has run (lastRefreshedAt null) and can lag the newest events. '
+      + 'declaredSchema is the schema a route on the source validates against, if any; baselineSource says which of the two drift detection compares new events with ("declared" wins). '
+      + 'driftEnabled and lastDriftAt show whether drift alerts are on and when drift was last seen. '
+      + 'Needs sources:read and a Pro or Business plan (403 otherwise). For a vendor\'s documented example of one event type, see hookbase_get_provider_sample_payload.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    routes: ['GET /sources/:id', 'GET /sources/:id/schema-baseline'],
+    inputSchema: z.object({
+      source_id: z.string().min(1).describe(SOURCE_ID_DESC),
+    }).strict(),
+    handler: async (args: { source_id: string }) => {
+      // The baseline route takes the source's id only, so look the source up first: that resolves a
+      // slug, and checks the source exists, with the same answer for an id.
+      const found = await api.getSource(encodeURIComponent(args.source_id));
+      if (found.error) {
+        return api.toolError(found);
+      }
+      const sourceId = found.data?.source?.id;
+      if (!sourceId) {
+        return { error: 'Source not found' };
+      }
+      const result = await api.getSourceSchemaBaseline(sourceId);
+      if (result.error) {
+        return api.toolError(result);
+      }
+      const d = result.data!;
+      return {
+        ...d,
+        ...(d.inferredSchema == null && d.baselineSource === 'inferred'
+          ? { note: 'No schema has been inferred yet: the sampler runs hourly once the source has received events.' }
+          : {}),
+      };
+    },
+  },
 ];

@@ -392,6 +392,27 @@ export async function listSourceRecoveryItems(
   return request<{ items: RecoveryItem[] }>('GET', connectionPath(sourceId, `/items${qs ? `?${qs}` : ''}`));
 }
 
+// Schema drift baseline (Pro and Business: 403 otherwise). The schemas are JSON Schema-like
+// ({type, properties, required, items, format}); inferredSchema is null until the hourly sampler
+// has run for the source. baselineSource is 'declared' when an active route has a schema.
+export interface SourceSchemaBaseline {
+  source: { id: string; name: string };
+  baselineSource: 'declared' | 'inferred';
+  inferredSchema: unknown;
+  declaredSchema: unknown;
+  declaredSchemaId: string | null;
+  declaredSchemaName: string | null;
+  sampleSize: number;
+  lastRefreshedAt: string | null;
+  lastDriftAt: string | null;
+  driftEnabled: boolean;
+}
+
+// The route takes the source's id only (it compares a UUID column with it): resolve a slug first.
+export async function getSourceSchemaBaseline(sourceId: string): Promise<ApiResponse<SourceSchemaBaseline>> {
+  return request<SourceSchemaBaseline>('GET', orgPath(`/sources/${encodeURIComponent(sourceId)}/schema-baseline`));
+}
+
 // ============================================================================
 // Provider catalog (public, no auth)
 // ============================================================================
@@ -660,6 +681,67 @@ export async function testDestination(
   );
 }
 
+// Webhook test fixtures (api services/fixtures, B5). The fake kinds a `scrub` path can force.
+export const FIXTURE_FAKE_KINDS = [
+  'secret', 'email', 'phone', 'name', 'handle', 'street', 'city', 'postal', 'ip', 'dob', 'gov_id', 'card',
+] as const;
+
+/** The body of POST /destinations/:destId/fixtures. Omitted fields take the API's defaults. */
+export interface FixturesRequest {
+  mode?: 'events' | 'catalog';
+  routeIds?: string[];
+  eventTypes?: string[];
+  eventIds?: string[];
+  perType?: number;
+  limit?: number;
+  includeFailed?: boolean;
+  scrub?: Array<{ path: string; kind?: string }>;
+  providerId?: string;
+}
+
+export interface Fixture {
+  origin: {
+    kind: 'event' | 'catalog';
+    eventId: string;
+    eventType: string | null;
+    receivedAt: string | null;
+    deliveryStatus: string | null;
+    source: { id: string; slug: string; name: string };
+    route: { id: string; name: string | null };
+    catalog: { providerId: string; eventType: string } | null;
+  };
+  request: {
+    method: string;
+    path: string;
+    headers: Record<string, string>;
+    omittedHeaders: Array<{ name: string; from: 'headers' | 'auth' }>;
+    bodyEncoding: 'none' | 'json' | 'text';
+    body: unknown;
+  };
+  scrub: { version: number; fields: Array<{ path: string; kind: string; by: string; count: number }>; kept: string[]; warnings: string[] };
+}
+
+export interface FixturesResponse {
+  destination: { id: string; slug: string; name: string; method: string | null; path: string };
+  mode: 'events' | 'catalog';
+  scrubVersion: number;
+  fixtures: Fixture[];
+  skipped: Array<{ eventId: string | null; routeId: string; eventType: string | null; reason: string; detail?: string }>;
+  skippedOmitted: number;
+  pending: Array<{ eventId: string; routeId: string; eventType: string | null }>;
+  scanned: number;
+  notFound: string[];
+}
+
+/** Scrubbed fixtures for an HTTP destination (id or slug). Changes nothing but an audit entry. */
+export async function pullDestinationFixtures(destRef: string, body: FixturesRequest): Promise<ApiResponse<FixturesResponse>> {
+  return request<FixturesResponse>(
+    'POST',
+    orgPath(`/destinations/${encodeURIComponent(destRef)}/fixtures`),
+    body as Record<string, unknown>,
+  );
+}
+
 // ============================================================================
 // Routes
 // ============================================================================
@@ -860,6 +942,70 @@ export async function getEvents(options?: {
 // payload and deliveries are TOP-LEVEL siblings of `event`, not nested inside it.
 export async function getEvent(eventId: string): Promise<ApiResponse<{ event: Event; payload?: unknown; deliveries?: Delivery[] }>> {
   return request<{ event: Event; payload?: unknown; deliveries?: Delivery[] }>('GET', orgPath(`/events/${encodeURIComponent(eventId)}`));
+}
+
+// ============================================================================
+// Realtime stream (server-sent events)
+// ============================================================================
+
+export type RealtimeStream =
+  | { stream: ReadableStream<Uint8Array>; status: number; error?: undefined }
+  | ({ stream?: undefined; error: string; status: number } & ErrorFields);
+
+/**
+ * Open GET /realtime/stream: events (event_received) and delivery changes (delivery_*) as SSE,
+ * found by polling every 5 seconds; the API closes it after about 25 seconds. `sourceId` (id or
+ * slug) filters both; `lastEventId` is the cursor to resume from (default: now). The caller reads
+ * the body (lib/sse.ts) and must cancel it when done.
+ */
+export async function openRealtimeStream(options: {
+  sourceId?: string;
+  lastEventId?: string;
+  signal?: AbortSignal;
+}): Promise<RealtimeStream> {
+  const config = getConfig();
+  const params = new URLSearchParams();
+  if (options.sourceId) params.set('sourceId', options.sourceId);
+  const qs = params.toString();
+  const headers: Record<string, string> = {
+    'Accept': 'text/event-stream',
+    'Authorization': `Bearer ${config.apiKey}`,
+  };
+  if (options.lastEventId) headers['Last-Event-ID'] = options.lastEventId;
+
+  const send = currentContext()?.fetch ?? fetch;
+  try {
+    const response = await send(`${config.apiUrl}${orgPath(`/realtime/stream${qs ? `?${qs}` : ''}`)}`, {
+      method: 'GET',
+      headers,
+      signal: options.signal,
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      let body: Record<string, unknown> = {};
+      try {
+        body = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        // not JSON
+      }
+      return {
+        error: (body.error as string) || (body.message as string) || `Request failed (${response.status})`,
+        status: response.status,
+        ...errorFields(body),
+      };
+    }
+    const type = response.headers.get('content-type') ?? '';
+    if (!response.body || !type.includes('text/event-stream')) {
+      await response.body?.cancel().catch(() => undefined);
+      return { error: 'The API did not answer with an event stream', status: response.status };
+    }
+    return { stream: response.body, status: response.status };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : 'Network error',
+      status: 0,
+    };
+  }
 }
 
 // ============================================================================
