@@ -44,9 +44,7 @@
 
   // The OAuth library's store: clients' metadata copies, grants, hashed tokens, sign-in transactions.
   "kv_namespaces": [
-    // PLACEHOLDER: create the namespace (wrangler kv namespace create OAUTH_KV) and put its id
-    // here before OAUTH_ENABLED goes to "true" or this config is deployed.
-    { "binding": "OAUTH_KV", "id": "PLACEHOLDER_OAUTH_KV_PROD_ID" },
+    { "binding": "OAUTH_KV", "id": "10e0b6e78add4b3bad15169b29d82865" },
   ],
 
   // Workers Rate Limiting (src/oauth/ratelimit.ts). namespace_id is account-wide and must not
