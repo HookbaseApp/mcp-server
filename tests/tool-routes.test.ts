@@ -11,8 +11,11 @@
 import { describe, it, expect } from 'vitest';
 import { z } from '../src/lib/zod.js';
 import { allTools, toolsets, runWithConfig, toolInputSchema, parseToolArgs, type HookbaseTool } from '../src/catalog.js';
+import { toolRequestAllowed } from '../src/oauth/gateway.js';
+import { hookbaseResources, RESOURCE_ROUTES } from '../src/resources/index.js';
 
 const ORG = '00000000-0000-4000-8000-0000000000aa';
+const API = 'https://api.test';
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
 type JsonSchema = {
@@ -38,7 +41,7 @@ const VARIANTS: Variant[] = [
   { full: true, bool: false },
 ];
 
-function synthesizer() {
+function synthesizer(hostile = false) {
   let n = 0;
   const values = new Set<string>();
   const fresh = (make: (i: number) => string) => {
@@ -47,7 +50,9 @@ function synthesizer() {
     return value;
   };
   const uuid = () => fresh((i) => `aaaaaaaa-bbbb-4ccc-8ddd-${i.toString(16).padStart(12, '0')}`);
-  const word = () => fresh((i) => `v${i}x`);
+  const plain = () => fresh((i) => `v${i}x`);
+  // What a model might put in an id: path and query syntax that must stay inside one segment.
+  const word = hostile ? () => fresh((i) => `v${i}x/../%2e?#.`) : plain;
 
   function synth(s: JsonSchema, key: string, v: Variant): unknown {
     const alternatives = s.anyOf ?? s.oneOf;
@@ -57,7 +62,9 @@ function synthesizer() {
     const type = Array.isArray(s.type) ? s.type.find((t) => t !== 'null') : s.type;
     switch (type) {
       case 'string':
-        if (s.format === 'uuid' || /(^id$|_id$|Id$)/.test(key)) return uuid();
+        if (s.format === 'uuid' || (!hostile && /(^id$|_id$|Id$)/.test(key))) return uuid();
+        // A constrained string (a pattern, a short max length) can't carry path syntax anyway.
+        if ((s as { pattern?: string }).pattern || ((s as { maxLength?: number }).maxLength ?? Infinity) < 40) return plain();
         if (s.format === 'uri' || s.format === 'url' || /url$/i.test(key)) return 'https://example.com/hook';
         if (s.format === 'email') return 'a@b.co';
         if (s.format === 'date-time') return '2026-10-29T12:00:00Z';
@@ -95,10 +102,19 @@ function normalize(route: string): string {
   return route.replace(/:[A-Za-z]+/g, ':param');
 }
 
-async function callsOf(tool: HookbaseTool): Promise<{ calls: Set<string>; invalid: string[] }> {
-  const { synth, uuid, word, values } = synthesizer();
+interface Calls {
+  /** Each call as a normalized route. */
+  calls: Set<string>;
+  /** Each call as sent: [method, url]. */
+  sent: Array<[string, string]>;
+  invalid: string[];
+}
+
+async function callsOf(tool: HookbaseTool, hostile = false): Promise<Calls> {
+  const { synth, uuid, word, values } = synthesizer(hostile);
   const slug = word();
   const calls = new Set<string>();
+  const sent: Array<[string, string]> = [];
   const invalid: string[] = [];
   const schema = toolInputSchema(tool) as JsonSchema;
 
@@ -112,16 +128,18 @@ async function callsOf(tool: HookbaseTool): Promise<{ calls: Set<string>; invali
     const sourceId = uuid();
     const body = JSON.stringify({ event: { id: uuid(), sourceId }, source: { id: sourceId, slug: word() } });
     const fetch = async (input: Request | string | URL, init?: RequestInit) => {
-      calls.add(routeOf((init?.method ?? 'GET').toUpperCase(), String(input), values));
+      const method = (init?.method ?? 'GET').toUpperCase();
+      calls.add(routeOf(method, String(input), values));
+      sent.push([method, String(input)]);
       return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
     try {
-      await runWithConfig({ apiUrl: 'https://api.test', apiKey: 'whr_test', orgId: ORG, orgSlug: slug }, () => tool.handler(parsed.args), { fetch });
+      await runWithConfig({ apiUrl: API, apiKey: 'whr_test', orgId: ORG, orgSlug: slug }, () => tool.handler(parsed.args), { fetch });
     } catch {
       // The made-up body lacks most fields; the calls made before a handler trips on it count.
     }
   }
-  return { calls, invalid };
+  return { calls, sent, invalid };
 }
 
 describe('tool routes', () => {
@@ -135,10 +153,31 @@ describe('tool routes', () => {
     }
   });
 
+  // Two runs: ids as UUIDs, then every free-form string (ids included) as a slug full of path
+  // syntax, which also takes the slug-resolving paths (create_route's GET /sources/:id).
   it.each(allTools.map((tool) => [tool.name, tool] as const))('%s calls only, and all of, its routes', async (_name, tool) => {
-    const { calls, invalid } = await callsOf(tool);
-    expect(invalid, 'synthesized arguments must parse').toEqual([]);
-    expect([...calls].sort()).toEqual([...new Set(tool.routes.map(normalize))].sort());
+    const plain = await callsOf(tool);
+    const hostile = await callsOf(tool, true);
+    expect([...plain.invalid, ...hostile.invalid], 'synthesized arguments must parse').toEqual([]);
+    expect([...new Set([...plain.calls, ...hostile.calls])].sort()).toEqual([...new Set(tool.routes.map(normalize))].sort());
+  });
+
+  // Every id and slug is encoded into exactly one segment (src/lib/api.ts), on every transport:
+  // an id carrying `/`, `..`, `?` or `#` still reaches a route its tool lists, never another.
+  it.each(allTools.map((tool) => [tool.name, tool] as const))('%s keeps a hostile id inside its segment', async (_name, tool) => {
+    const { calls } = await callsOf(tool, true);
+    const routes = new Set(tool.routes.map(normalize));
+    for (const call of calls) expect(routes.has(call), call).toBe(true);
+  });
+
+  // An OAuth session's gateway (src/oauth/gateway.ts) sends a tool's request only when it matches
+  // one of the tool's routes, so every call a tool really makes must pass that check.
+  it.each(allTools.map((tool) => [tool.name, tool] as const))('%s passes the OAuth gateway\'s route check', async (_name, tool) => {
+    const { sent } = await callsOf(tool);
+    expect(sent.length).toBeGreaterThan(0);
+    for (const [method, url] of sent) {
+      expect(toolRequestAllowed(method, url, API, { routes: tool.routes, orgId: ORG }), `${method} ${url}`).toBe(true);
+    }
   });
 
   it('runs a handler through the fetch it was given', async () => {
@@ -178,5 +217,35 @@ describe('catalog helpers', () => {
     expect(schema).not.toHaveProperty('$schema');
     expect(schema).toMatchObject({ type: 'object', required: ['delivery_id'] });
     expect(z.toJSONSchema(tool.inputSchema, { target: 'draft-7', io: 'input' })).toMatchObject(schema);
+  });
+});
+
+describe('resource routes', () => {
+  it('RESOURCE_ROUTES is exactly what the resources call, and each call passes the gateway check', async () => {
+    const seen = new Set<string>();
+    const fetch = async (input: Request | string | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = String(input);
+      expect(toolRequestAllowed(method, url, API, { routes: RESOURCE_ROUTES, orgId: ORG }), `${method} ${url}`).toBe(true);
+      seen.add(routeOf(method, url, new Set(['r1'])));
+      const item = { id: 'r1', slug: 'r1', name: 'r1', url: 'https://example.com', subdomain: 'r1', authToken: 't' };
+      return new Response(
+        JSON.stringify({ sources: [item], tunnels: [item], endpoints: [item], source: item, tunnel: item, endpoint: item, pagination: { page: 1, pageSize: 20, total: 1 } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    await runWithConfig({ apiUrl: API, apiKey: 'whr_test', orgId: ORG, orgSlug: 'acme' }, async () => {
+      for (const resource of hookbaseResources) {
+        const list = resource.template.listCallback;
+        if (list) await list({} as never);
+        const variables = Object.fromEntries((resource.template.uriTemplate.variableNames ?? []).map((name) => [name, 'r1']));
+        try {
+          await resource.read(new URL(resource.template.uriTemplate.expand(variables)), variables, {} as never);
+        } catch {
+          // A made-up body may lack fields a read needs; the calls made count.
+        }
+      }
+    }, { fetch });
+    expect([...seen].sort()).toEqual([...new Set(RESOURCE_ROUTES.map(normalize))].sort());
   });
 });

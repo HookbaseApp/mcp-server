@@ -18,7 +18,7 @@
  */
 
 import { AuthError, extractApiKey, resolveConfig } from '../http/auth.js';
-import { runWithConfig } from '../lib/context.js';
+import { runWithConfig, type Fetch } from '../lib/context.js';
 import { a2aSkillById } from './skills.js';
 
 const CORS_HEADERS: Record<string, string> = {
@@ -89,7 +89,7 @@ function extractSkillInvocation(message: Message): { skill: string; input: objec
   return null;
 }
 
-async function handleSendMessage(msg: JsonRpcRequest, apiKey: string, apiUrl: string): Promise<object> {
+async function handleSendMessage(msg: JsonRpcRequest, apiKey: string, apiUrl: string, send?: Fetch): Promise<object> {
   const message = msg.params?.message;
   if (!message || !Array.isArray(message.parts)) {
     return rpcError(msg.id, INVALID_PARAMS, 'params.message.parts is required');
@@ -120,7 +120,7 @@ async function handleSendMessage(msg: JsonRpcRequest, apiKey: string, apiUrl: st
 
   let config;
   try {
-    config = await resolveConfig(apiKey, apiUrl);
+    config = await resolveConfig(apiKey, apiUrl, send);
   } catch (error) {
     if (error instanceof AuthError) {
       return rpcError(msg.id, INVALID_PARAMS, error.message);
@@ -128,7 +128,7 @@ async function handleSendMessage(msg: JsonRpcRequest, apiKey: string, apiUrl: st
     throw error;
   }
 
-  const result = await runWithConfig(config, () => skill.tool.handler(parsed.data));
+  const result = await runWithConfig(config, () => skill.tool.handler(parsed.data), send ? { fetch: send } : {});
 
   const reply: Message = {
     messageId: crypto.randomUUID(),
@@ -139,21 +139,24 @@ async function handleSendMessage(msg: JsonRpcRequest, apiKey: string, apiUrl: st
   return rpcResult(msg.id, { message: reply });
 }
 
-async function dispatch(msg: JsonRpcRequest, apiKey: string, apiUrl: string): Promise<object> {
+async function dispatch(msg: JsonRpcRequest, apiKey: string, apiUrl: string, send?: Fetch): Promise<object> {
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return rpcError(msg?.id, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
   }
 
   switch (msg.method) {
     case 'SendMessage':
-      return handleSendMessage(msg, apiKey, apiUrl);
+      return handleSendMessage(msg, apiKey, apiUrl, send);
     default:
       return rpcError(msg.id, METHOD_NOT_FOUND, `Method not found: ${msg.method}`);
   }
 }
 
-/** Entry point for the Worker. Handles one HTTP request to the A2A endpoint. */
-export async function handleA2aRequest(request: Request, apiUrl: string): Promise<Response> {
+/**
+ * Entry point for the Worker. Handles one HTTP request to the A2A endpoint. `options.fetch` sends
+ * its API requests (the API service binding in the Worker).
+ */
+export async function handleA2aRequest(request: Request, apiUrl: string, options: { fetch?: Fetch } = {}): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
@@ -186,6 +189,6 @@ export async function handleA2aRequest(request: Request, apiUrl: string): Promis
     return jsonResponse(rpcError(null, INVALID_REQUEST, 'Batch requests are not supported'), 400);
   }
 
-  const response = await dispatch(body as JsonRpcRequest, apiKey, apiUrl);
+  const response = await dispatch(body as JsonRpcRequest, apiKey, apiUrl, options.fetch);
   return jsonResponse(response);
 }

@@ -36,6 +36,20 @@ function jsonContents(uri: URL, value: unknown) {
   };
 }
 
+/**
+ * Every API route the resources' list and read callbacks call, in the tools' `routes` notation
+ * (org routes relative to /api/organizations/:orgId). An OAuth session's gateway refuses any
+ * other request a resource makes. tests/tool-routes.test.ts checks this against what they call.
+ */
+export const RESOURCE_ROUTES: readonly string[] = [
+  'GET /sources',
+  'GET /sources/:id',
+  'GET /tunnels',
+  'GET /tunnels/:id',
+  'GET /webhook-endpoints',
+  'GET /webhook-endpoints/:id',
+];
+
 export const hookbaseResources: ResourceDef[] = [
   {
     name: 'hookbase_source_ingest_url',
