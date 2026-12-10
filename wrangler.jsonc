@@ -13,8 +13,9 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
     "HOOKBASE_API_URL": "https://api.hookbase.app",
-    // OAuth sign-in (src/oauth/). "false" serves exactly the API-key behaviour.
-    "OAUTH_ENABLED": "false",
+    // OAuth sign-in (src/oauth/). On in production. "false" serves exactly the API-key behaviour,
+    // so it is also the rollback switch: deploy with --var OAUTH_ENABLED:false.
+    "OAUTH_ENABLED": "true",
     // The authorization server's issuer; the protected resource is <issuer>/mcp.
     "OAUTH_ISSUER": "https://mcp.hookbase.app",
     // Hosts the consent page (/oauth/consent).
