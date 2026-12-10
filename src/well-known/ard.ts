@@ -45,7 +45,7 @@ export function buildArdManifest(origin: string, version: string, a2aSkillIds: s
         type: 'application/mcp-server-card+json',
         url: `${origin}/mcp/server-card`,
         description:
-          'Remote MCP server for Hookbase, a webhook relay: manage sources, destinations, routes, transforms, deliveries, replays and tunnels. Authenticates with a Hookbase API key (whr_) as a Bearer token.',
+          'Remote MCP server for Hookbase, a webhook relay: manage sources, destinations, routes, transforms, deliveries, replays and tunnels. Authenticates with OAuth 2.1 sign-in, or a Hookbase API key (whr_) as a Bearer token.',
         version,
         representativeQueries: [
           'list my webhook sources and destinations',
