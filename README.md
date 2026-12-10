@@ -68,16 +68,34 @@ npm run build
 
 ## Remote / Hosted (HTTP)
 
-The `npx` setup above runs the server **locally over stdio** — great for Claude Desktop and Cursor, which spawn a local process. Clients that can't spawn a process (ChatGPT connectors, Claude on the web, and connector directories) need a **remote URL** instead.
+The `npx` setup above runs the server **locally over stdio**, which suits Claude Desktop and Cursor, since they spawn a local process. Clients that can't spawn a process, such as ChatGPT and Claude on the web, use the hosted endpoint instead. It serves the same tools, resources, and prompts over a stateless [Streamable HTTP](https://modelcontextprotocol.io/specification/basic/transports) endpoint:
 
-For those, Hookbase exposes the same tools, resources, and prompts over a stateless [Streamable HTTP](https://modelcontextprotocol.io/specification/basic/transports) endpoint. No install — just a URL and your API key:
+```
+https://mcp.hookbase.app/mcp
+```
+
+### Sign in with OAuth (ChatGPT, Claude)
+
+Add the URL as a custom connector and choose OAuth: in Claude under **Customize → Connectors → Add custom connector**, in ChatGPT under **Plugins → Add custom MCP server**. The client sends you to Hookbase to approve it. An owner or admin picks one organization and the access:
+
+- **Read only** (the default)
+- **Read and write**
+- **Read and write, plus deleting and rotating secrets**
+
+Tools outside the access are hidden, and a connected app can never create, delete or rotate API keys. Connections are listed, and can be revoked, under **Settings → Connected Apps**, and one unused for 30 days ends.
+
+- The server is an OAuth 2.1 authorization server. Its metadata is at `/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/mcp`.
+- Clients identify themselves with a Client ID Metadata Document (CIMD). There's no dynamic client registration.
+- Full steps: [Sign in from ChatGPT or Claude](https://www.hookbase.app/docs/receive/mcp#sign-in-from-chatgpt-or-claude).
+
+### API key
+
+Other clients send a Hookbase API key as a bearer token:
 
 ```
 POST https://mcp.hookbase.app/mcp
 Authorization: Bearer whr_live_your_key_here
 ```
-
-Add it as a remote MCP connector:
 
 ```json
 {
@@ -92,7 +110,7 @@ Add it as a remote MCP connector:
 }
 ```
 
-- **Auth** is your `whr_` API key as a bearer token. The organization is resolved from the key.
+- The organization is resolved from the key. Sending an API key is a Hookbase extension: the MCP authorization spec expects OAuth.
 - The endpoint is stateless (no sessions) and CORS-enabled for browser-based clients.
 
 ## Configuration

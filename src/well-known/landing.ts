@@ -66,7 +66,7 @@ export function negotiateRootFormat(accept: string | null): RootFormat {
 }
 
 const CONNECT_TEXT =
-  'Point an MCP client at the Streamable HTTP endpoint below and send a Hookbase API key (whr_…) as Authorization: Bearer <key>.';
+  'Point an MCP client at the Streamable HTTP endpoint below. Clients that support OAuth, such as ChatGPT and Claude, sign in and are approved in Hookbase; other clients send a Hookbase API key (whr_…) as Authorization: Bearer <key>.';
 
 export function buildLandingMarkdown(origin: string): string {
   const info = buildRootInfo(origin);
@@ -113,7 +113,7 @@ export function buildLandingPage(origin: string): string {
 </head>
 <body>
 <h1>Hookbase MCP</h1>
-<p>Remote MCP server and A2A agent for Hookbase, the webhook relay. Point an MCP client at the Streamable HTTP endpoint below and send a Hookbase API key (<code>whr_…</code>) as <code>Authorization: Bearer &lt;key&gt;</code>.</p>
+<p>Remote MCP server and A2A agent for Hookbase, the webhook relay. Point an MCP client at the Streamable HTTP endpoint below. Clients that support OAuth, such as ChatGPT and Claude, sign in and are approved in Hookbase; other clients send a Hookbase API key (<code>whr_…</code>) as <code>Authorization: Bearer &lt;key&gt;</code>.</p>
 <ul>
   <li>MCP endpoint: <code>${escapeHtml(info.mcp)}</code> · <a href="${escapeHtml(info.mcpServerCard)}">Server Card</a></li>
   <li>A2A endpoint: <code>${escapeHtml(info.a2a)}</code> · <a href="${escapeHtml(info.a2aAgentCard)}">Agent Card</a></li>
@@ -149,7 +149,7 @@ export function buildLandingPage(origin: string): string {
         mcpEndpoint: INFO.mcp,
         transport: 'streamable-http',
         a2aEndpoint: INFO.a2a,
-        authentication: 'Hookbase API key (prefix whr_) sent as Authorization: Bearer <key>. Get one at ' + LINKS.signup,
+        authentication: 'MCP: OAuth 2.1 sign-in for clients that support it (CIMD client ids; protected resource metadata at /.well-known/oauth-protected-resource/mcp on this host), or a Hookbase API key (prefix whr_) sent as Authorization: Bearer <key>. A2A: the API key only. Sign up at ' + LINKS.signup,
         setupGuide: LINKS.mcp_setup
       });
     }
