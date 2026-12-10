@@ -180,6 +180,33 @@ describe('http MCP handler', () => {
     expect(body).toHaveLength(2);
   });
 
+  it('answers a message that is not an object, or whose id is not a string or number, with -32600 and a null id', async () => {
+    const invalid = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request' } };
+    for (const body of [null, 5, 'ping', true, { jsonrpc: '2.0', id: { a: 1 }, method: 'ping' }, { jsonrpc: '2.0', id: [1], method: 'ping' }]) {
+      const res = await handleMcpRequest(post(body, auth), API_URL);
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      expect(await res.json()).toEqual(invalid);
+    }
+    const res = await handleMcpRequest(post([null, [], { jsonrpc: '2.0', id: 3, method: 'ping' }], auth), API_URL);
+    expect(await res.json()).toEqual([invalid, invalid, { jsonrpc: '2.0', id: 3, result: {} }]);
+  });
+
+  it('answers a deeply nested id, tool name, prompt name or resource uri with an error, not a failed request', async () => {
+    const nested = '['.repeat(200_000) + '1' + ']'.repeat(200_000);
+    const cases: Array<[string, number, string]> = [
+      [`{"jsonrpc":"2.0","id":${nested},"method":"ping"}`, -32600, 'Invalid JSON-RPC 2.0 request'],
+      [`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":${nested}}}`, -32602, 'Unknown tool: (none)'],
+      [`{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":${nested}}}`, -32602, 'Unknown prompt: (none)'],
+      [`{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":${nested}}}`, -32602, 'Missing uri parameter'],
+    ];
+    for (const [body, code, message] of cases) {
+      const req = new Request('https://mcp.test/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json', ...auth }, body });
+      const res = await handleMcpRequest(req, API_URL);
+      expect(res.status, message).toBe(200);
+      expect((await res.json()).error).toEqual({ code, message });
+    }
+  });
+
   it('answers CORS preflight with 204', async () => {
     const res = await handleMcpRequest(new Request('https://mcp.test/mcp', { method: 'OPTIONS' }), API_URL);
     expect(res.status).toBe(204);

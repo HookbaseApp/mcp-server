@@ -255,10 +255,16 @@ describe('OAuth sign-in in workerd', () => {
     ]);
     expect(eventCalls.every((c) => c.kind === 'tool' && c.authorization === `Bearer ${connection.apiKey}`)).toBe(true);
 
-    // A mismatched routing header is refused before the API is called.
+    // A mismatched routing header is refused before the API is called: Mcp-Name naming another
+    // event, or Mcp-Method naming another method.
     const mismatch = await mcp(tokens.access_token, 'events/unsubscribe', params, { 'Mcp-Name': 'source.other' });
     expect(mismatch.status).toBe(400);
     expect((await mismatch.json<any>()).error.code).toBe(-32020);
+    const wrongMethod = await mcp(tokens.access_token, 'events/subscribe', params, { ...sep, 'Mcp-Method': 'events/list' });
+    expect(wrongMethod.status).toBe(400);
+    expect((await wrongMethod.json<any>()).error.code).toBe(-32020);
+    const sent: Array<{ path: string }> = await control('calls');
+    expect(sent.filter((c) => c.path.includes('/mcp-events'))).toHaveLength(eventCalls.length);
 
     const stopped = await (await mcp(tokens.access_token, 'events/unsubscribe', params, sep)).json<any>();
     expect(stopped.result).toEqual({ resultType: 'complete' });
@@ -267,6 +273,16 @@ describe('OAuth sign-in in workerd', () => {
     // ChatGPT (no Mcp-Name) gets an idempotent unsubscribe.
     const chatgpt = await (await mcp(tokens.access_token, 'events/unsubscribe', params)).json<any>();
     expect(chatgpt.result).toEqual({ resultType: 'complete' });
+
+    // A receiver that fails the endpoint check with an HTTP status: the API names the status's
+    // class, and each profile gets its own code.
+    for (const [status, reason] of [['503', 'http_5xx'], ['404', 'http_4xx']]) {
+      const failing = { ...params, delivery: { ...params.delivery, url: `https://receiver.test/answers-${status}` } };
+      const refusedSep = await (await mcp(tokens.access_token, 'events/subscribe', failing, sep)).json<any>();
+      expect(refusedSep.error).toMatchObject({ code: -32027, data: { reason } });
+      const refusedChatgpt = await (await mcp(tokens.access_token, 'events/subscribe', failing)).json<any>();
+      expect(refusedChatgpt.error).toMatchObject({ code: -32015, data: { reason } });
+    }
   });
 
   it('lists write tools for a write grant and every tool for a delete grant', async () => {

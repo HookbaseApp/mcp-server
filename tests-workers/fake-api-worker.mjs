@@ -16,7 +16,9 @@
  *
  * MCP Events: GET /api/organizations/:orgId/mcp-events, POST .../subscriptions (created, then a
  * refresh) and POST .../unsubscribe (404 SUBSCRIPTION_NOT_FOUND when there is none), for an active
- * connection's key over the gateway's fetch only, as the API's agent gate allows.
+ * connection's key over the gateway's fetch only, as the API's agent gate allows. A receiving URL
+ * ending in /answers-<status> fails the endpoint check with that status: 422 CALLBACK_ENDPOINT
+ * with reason http_4xx or http_5xx and no status, as the API sends it.
  */
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
@@ -147,6 +149,10 @@ async function handle(req, kind) {
     if (body.name !== 'source.github') return json({ error: `No event named ${body.name}`, code: 'EVENT_NOT_FOUND' }, 404);
     const key = `${connection.id}|${body.name}|${body.url}`;
     if (req.method === 'POST' && events[2] === '/subscriptions') {
+      const failing = /\/answers-([45])\d\d$/.exec(String(body.url));
+      if (failing) {
+        return json({ error: 'The endpoint did not answer the challenge', code: 'CALLBACK_ENDPOINT', reason: `http_${failing[1]}xx` }, 422);
+      }
       const created = !subscriptions.has(key);
       subscriptions.set(key, { profile: body.profile, ttlMs: body.ttlMs });
       return json({

@@ -57,6 +57,33 @@ export type EventsOutcome = { result: Record<string, unknown> } | { error: Event
 /** The categories the SEP allows in `data.reason` and `lastError`. */
 export type CallbackReason = 'connection_refused' | 'timeout' | 'tls_error' | 'http_4xx' | 'http_5xx' | 'challenge_failed';
 
+const CALLBACK_REASONS: ReadonlySet<string> = new Set<CallbackReason>([
+  'connection_refused',
+  'timeout',
+  'tls_error',
+  'http_4xx',
+  'http_5xx',
+  'challenge_failed',
+]);
+
+// The API's own limits on what subscribe and unsubscribe take, checked here as well so that an
+// oversized request is refused before it is sent.
+export const MAX_EVENT_NAME_LENGTH = 200;
+export const MAX_DELIVERY_URL_LENGTH = 4096;
+export const MAX_DELIVERY_SECRET_LENGTH = 200;
+/** `arguments.types`: 1 to this many event types, each 1 to MAX_EVENT_TYPE_LENGTH characters. */
+export const MAX_EVENT_TYPES = 20;
+export const MAX_EVENT_TYPE_LENGTH = 100;
+/** The longest events/list cursor passed on (the API's own are far shorter). */
+export const MAX_CURSOR_LENGTH = 200;
+/** The longest unsupported delivery mode echoed back in the error: the value is the client's. */
+const MAX_ECHOED_MODE_LENGTH = 32;
+/** The most of an API error message relayed to the client. */
+const MAX_API_MESSAGE_LENGTH = 300;
+
+/** Half of a UTF-16 surrogate pair on its own: such a string has no UTF-8 form, so no URL form. */
+const LONE_SURROGATE = /\p{Surrogate}/u;
+
 type Params = Record<string, unknown> | undefined;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -75,11 +102,13 @@ export function eventsProfile(params: Params, mcpName: string | null): EventsPro
   return mcpName !== null ? 'sep' : 'chatgpt';
 }
 
-const BASE64_SENTINEL = /^=\?base64\?([A-Za-z0-9+/]*={0,2})\?=$/i;
+const BASE64_SENTINEL = /^=\?base64\?((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)\?=$/;
 
 /**
  * A header value as the client meant it. A value that isn't plain ASCII travels in the transport's
  * Base64 sentinel, `=?base64?<base64 of the UTF-8 bytes>?=`. Null when the sentinel doesn't decode.
+ * Only the exact form is read (a lowercase prefix, canonically padded Base64): anything else is the
+ * literal value, so two spellings can't both stand for the same name.
  */
 export function decodeHeaderValue(raw: string): string | null {
   const match = BASE64_SENTINEL.exec(raw.trim());
@@ -130,8 +159,11 @@ export function callbackReason(reason: unknown, status: unknown): CallbackReason
     case 'timeout':
     case 'connection_refused':
     case 'tls_error':
+    case 'http_4xx':
+    case 'http_5xx':
       return reason;
     case 'http_status':
+      // The API's earlier form, which sent the receiver's status rather than its class.
       if (typeof status === 'number' && status >= 500) return 'http_5xx';
       if (typeof status === 'number' && status >= 400) return 'http_4xx';
       return 'challenge_failed';
@@ -141,11 +173,19 @@ export function callbackReason(reason: unknown, status: unknown): CallbackReason
   }
 }
 
+/** `text` cut to at most `max` UTF-16 units, without leaving half of a surrogate pair at the end. */
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 /** A refused API request as a JSON-RPC error (or, for ChatGPT's unsubscribe, a success). */
 function fromApiError(answer: ApiAnswer, profile: EventsProfile, method: 'list' | 'subscribe' | 'unsubscribe'): EventsOutcome {
   const body = answer.body ?? {};
   const code = typeof body.code === 'string' ? body.code : undefined;
-  const message = typeof body.error === 'string' && body.error ? body.error : 'Request failed';
+  // The API's message goes to the client as is, so only a bounded amount of it.
+  const message = typeof body.error === 'string' && body.error ? truncate(body.error, MAX_API_MESSAGE_LENGTH) : 'Request failed';
 
   switch (answer.status) {
     case 400:
@@ -203,7 +243,13 @@ function fromApiError(answer: ApiAnswer, profile: EventsProfile, method: 'list' 
 
 export async function listEvents(params: Params): Promise<EventsOutcome> {
   const cursor = params?.cursor;
-  if (cursor !== undefined && cursor !== null && (typeof cursor !== 'string' || cursor.length === 0 || cursor.length > 200)) {
+  if (
+    cursor !== undefined &&
+    cursor !== null &&
+    // A lone surrogate can't be put in the URL (encodeURIComponent throws), and no cursor the API
+    // hands out has one.
+    (typeof cursor !== 'string' || cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH || LONE_SURROGATE.test(cursor))
+  ) {
     return invalid('cursor must be the nextCursor of an earlier events/list');
   }
   const answer = await callApi('GET', typeof cursor === 'string' ? `?cursor=${encodeURIComponent(cursor)}` : '');
@@ -218,25 +264,52 @@ export async function listEvents(params: Params): Promise<EventsOutcome> {
   };
 }
 
+/**
+ * Why `args` is not something the API takes, or null when it is: none, or an object whose only key
+ * is `types`. The messages name the rule, never the client's values.
+ */
+function argumentsProblem(args: unknown): string | null {
+  if (args === undefined || args === null) return null;
+  if (!isObject(args)) return 'arguments must be an object';
+  if (Object.keys(args).some((key) => key !== 'types')) return 'arguments may hold only types';
+  const types = args.types;
+  if (types === undefined) return null;
+  if (
+    !Array.isArray(types) ||
+    types.length === 0 ||
+    types.length > MAX_EVENT_TYPES ||
+    !types.every((type) => typeof type === 'string' && type.length > 0 && type.length <= MAX_EVENT_TYPE_LENGTH)
+  ) {
+    return `arguments.types must be a list of 1 to ${MAX_EVENT_TYPES} event types, each 1 to ${MAX_EVENT_TYPE_LENGTH} characters`;
+  }
+  return null;
+}
+
 /** name, arguments and delivery, as both subscribe and unsubscribe take them. */
 function subscriptionKey(params: Params): { name: string; args: Record<string, unknown> | null; delivery: Record<string, unknown> } | EventsOutcome {
   const name = params?.name;
   if (typeof name !== 'string' || name.length === 0) return invalid('name is required: an event name from events/list');
+  if (name.length > MAX_EVENT_NAME_LENGTH) return invalid(`name must be at most ${MAX_EVENT_NAME_LENGTH} characters`);
   const args = params?.arguments;
-  if (args !== undefined && args !== null && !isObject(args)) return invalid('arguments must be an object');
+  const problem = argumentsProblem(args);
+  if (problem) return invalid(problem);
   const delivery = params?.delivery;
   if (!isObject(delivery)) return invalid('delivery is required: { mode: "webhook", url, secret }');
   if (delivery.mode !== undefined && delivery.mode !== 'webhook') {
+    const mode = delivery.mode;
     return {
       error: {
         code: UNSUPPORTED,
         message: 'Hookbase delivers events by webhook only',
-        data: { feature: 'deliveryMode', value: delivery.mode },
+        // The mode is echoed only when it is a short string: it is the client's value, and could be
+        // anything, including something too large or too deeply nested to send back.
+        data: { feature: 'deliveryMode', ...(typeof mode === 'string' && mode.length <= MAX_ECHOED_MODE_LENGTH ? { value: mode } : {}) },
       },
     };
   }
   if (typeof delivery.url !== 'string' || delivery.url.length === 0) return invalid('delivery.url is required');
-  return { name, args: args ?? null, delivery };
+  if (delivery.url.length > MAX_DELIVERY_URL_LENGTH) return invalid(`delivery.url must be at most ${MAX_DELIVERY_URL_LENGTH} characters`);
+  return { name, args: (args as Record<string, unknown> | null | undefined) ?? null, delivery };
 }
 
 const isOutcome = (v: object): v is EventsOutcome => 'error' in v || 'result' in v;
@@ -246,6 +319,7 @@ export async function subscribeEvent(params: Params, profile: EventsProfile): Pr
   if (isOutcome(key)) return key;
   const secret = key.delivery.secret;
   if (typeof secret !== 'string' || secret.length === 0) return invalid('delivery.secret is required: whsec_ followed by base64 of 24 to 64 random bytes');
+  if (secret.length > MAX_DELIVERY_SECRET_LENGTH) return invalid(`delivery.secret must be at most ${MAX_DELIVERY_SECRET_LENGTH} characters`);
 
   // There is no rejection path for a TTL value: the API clamps it to between 5 minutes and a day,
   // and a request for no expiry (null) gets a day too.
@@ -281,7 +355,8 @@ export async function subscribeEvent(params: Params, profile: EventsProfile): Pr
             deliveryStatus: {
               active: body.reactivated !== true,
               lastDeliveryAt: status.lastDeliveryAt ?? null,
-              lastError: status.lastError ?? null,
+              // Only one of the SEP's categories: anything else the API said stays out.
+              lastError: typeof status.lastError === 'string' && CALLBACK_REASONS.has(status.lastError) ? status.lastError : null,
               ...(typeof status.failedSince === 'string' ? { failedSince: status.failedSince } : {}),
             },
           }

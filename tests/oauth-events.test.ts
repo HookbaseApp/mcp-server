@@ -23,7 +23,7 @@ import {
   decodeHeaderValue,
 } from '../src/events/index.js';
 import type { Env, OAuthProps } from '../src/oauth/env.js';
-import { ISSUER, json, mcpPost, oauthEnv, rpc, scriptedBinding } from './helpers/oauth-env.js';
+import { ISSUER, json, limiter, mcpPost, oauthEnv, rpc, scriptedBinding } from './helpers/oauth-env.js';
 
 const UPSTREAM_KEY = 'whr_connection_key_never_logged';
 const BASE = 'https://api.hookbase.app/api/organizations/org-1/mcp-events';
@@ -85,6 +85,19 @@ async function send(env: Env, method: string, params?: Record<string, unknown>, 
   return { res, body: res.status === 200 || res.status === 400 ? await res.json() : null };
 }
 
+/** Sends a raw JSON body (for shapes JSON.stringify can't build, such as very deep nesting). */
+async function sendRaw(env: Env, body: string) {
+  const req = new Request(`${ISSUER}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  const res = await handleOAuthMcp(req, env, ctxFor());
+  return { res, body: await res.json() };
+}
+
+/** `[[[...1...]]]`, `depth` deep: JSON.parse reads it, but turning it into text overflows the stack. */
+const nestedArray = (depth: number) => '['.repeat(depth) + '1' + ']'.repeat(depth);
+
+/** Lets a request the handler didn't wait for reach the binding before its calls are counted. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 describe('MCP Events capability gate', () => {
   it('advertises nothing and answers -32601 while MCP_EVENTS_ENABLED is off, with no API call', async () => {
     for (const flag of [undefined, 'false', 'yes']) {
@@ -126,9 +139,24 @@ describe('MCP Events capability gate', () => {
     expect(binding.calls).toHaveLength(0);
   });
 
-  it('allows the Mcp-Name header in CORS preflights', async () => {
+  it('refuses with the HTTP 403 challenge under SCOPE_CHALLENGE_STYLE=tool_meta too; tools keep the tool-shaped refusal', async () => {
+    for (const method of ['events/list', 'events/subscribe', 'events/unsubscribe']) {
+      const binding = api();
+      const { res } = await send(envWith(binding, { SCOPE_CHALLENGE_STYLE: 'tool_meta' }), method, subscribeParams(), {}, ['write']);
+      expect(res.status, method).toBe(403);
+      expect(res.headers.get('WWW-Authenticate')).toContain('error="insufficient_scope"');
+      expect(binding.calls).toHaveLength(0);
+    }
+    const tool = await send(envWith(api(), { SCOPE_CHALLENGE_STYLE: 'tool_meta' }), 'tools/call', { name: 'hookbase_list_sources', arguments: {} }, {}, ['write']);
+    expect(tool.res.status).toBe(200);
+    expect(tool.body.result.isError).toBe(true);
+    expect(tool.body.result._meta['mcp/www_authenticate'][0]).toContain('error="insufficient_scope"');
+  });
+
+  it('allows the Mcp-Name and Mcp-Method headers in CORS preflights', async () => {
     const res = await handleOAuthMcp(new Request(`${ISSUER}/mcp`, { method: 'OPTIONS' }), envWith(api()), ctxFor());
     expect(res.headers.get('Access-Control-Allow-Headers')).toContain('Mcp-Name');
+    expect(res.headers.get('Access-Control-Allow-Headers')).toContain('Mcp-Method');
   });
 });
 
@@ -161,6 +189,22 @@ describe('events/list', () => {
     const { body } = await send(envWith(binding), 'events/list', { cursor: 5 });
     expect(body.error.code).toBe(INVALID_PARAMS);
     expect(binding.calls).toHaveLength(0);
+  });
+
+  it('refuses a cursor with half a surrogate pair, or over 200 characters, as invalid params rather than failing', async () => {
+    for (const cursor of ['\ud800', 'abc\udfff', '\udc00\ud800', 'x'.repeat(201)]) {
+      const binding = api();
+      const { res, body } = await send(envWith(binding), 'events/list', { cursor });
+      expect(res.status).toBe(200);
+      expect(body.error.code, JSON.stringify(cursor)).toBe(INVALID_PARAMS);
+      expect(binding.calls).toHaveLength(0);
+    }
+    // A whole pair, and exactly 200 characters, are passed on.
+    for (const [cursor, query] of [['a\u{1F600}', 'a%F0%9F%98%80'], ['x'.repeat(200), 'x'.repeat(200)]]) {
+      const binding = api();
+      await send(envWith(binding), 'events/list', { cursor });
+      expect(binding.calls[0].url).toBe(`${BASE}?cursor=${query}`);
+    }
   });
 });
 
@@ -250,6 +294,107 @@ describe('events/subscribe', () => {
     const { body } = await send(envWith(api()), 'events/subscribe', subscribeParams({ delivery: { mode: 'push', url: 'https://r.example/h', secret: SECRET } }));
     expect(body.error.data).toEqual({ feature: 'deliveryMode', value: 'push' });
   });
+
+  it('passes on only one of the SEP categories as lastError', async () => {
+    const cases: Array<[unknown, string | null]> = [
+      ['timeout', 'timeout'],
+      ['http_4xx', 'http_4xx'],
+      ['challenge_failed', 'challenge_failed'],
+      ['connect ECONNREFUSED 10.0.0.7:443', null],
+      ['HTTP_5XX', null],
+      [{ reason: 'timeout' }, null],
+      [5, null],
+    ];
+    for (const [lastError, sent] of cases) {
+      const refreshed = { ...SUBSCRIBED, created: false, deliveryStatus: { lastDeliveryAt: null, lastError, failedSince: null } };
+      const { body } = await send(envWith(api({ subscribe: json(refreshed) })), 'events/subscribe', subscribeParams());
+      expect(body.result.deliveryStatus.lastError, JSON.stringify(lastError)).toBe(sent);
+    }
+  });
+
+  it('echoes an unsupported delivery mode only when it is a string of at most 32 characters', async () => {
+    const cases: Array<[unknown, Record<string, unknown>]> = [
+      ['x'.repeat(32), { feature: 'deliveryMode', value: 'x'.repeat(32) }],
+      ['x'.repeat(33), { feature: 'deliveryMode' }],
+      ['x'.repeat(100_000), { feature: 'deliveryMode' }],
+      [5, { feature: 'deliveryMode' }],
+      [['push'], { feature: 'deliveryMode' }],
+      [{ push: true }, { feature: 'deliveryMode' }],
+    ];
+    for (const [mode, data] of cases) {
+      const binding = api();
+      const { body } = await send(envWith(binding), 'events/subscribe', subscribeParams({ delivery: { mode, url: 'https://r.example/h', secret: SECRET } }));
+      expect(body.error.code).toBe(UNSUPPORTED);
+      expect(body.error.data).toEqual(data);
+      expect(binding.calls).toHaveLength(0);
+    }
+  });
+
+  it('answers a deeply nested delivery mode or argument with a JSON-RPC error, not a failed request', async () => {
+    const delivery = `"url":"https://r.example/h","secret":"${SECRET}"`;
+    const cases: Array<[string, number]> = [
+      [`{"name":"source.stripe","delivery":{"mode":${nestedArray(200_000)},${delivery}}}`, UNSUPPORTED],
+      [`{"name":"source.stripe","arguments":{"a":${nestedArray(200_000)}},"delivery":{${delivery}}}`, INVALID_PARAMS],
+      [`{"name":"source.stripe","arguments":{"types":[${nestedArray(200_000)}]},"delivery":{${delivery}}}`, INVALID_PARAMS],
+    ];
+    for (const [params, code] of cases) {
+      const binding = api();
+      const { res, body } = await sendRaw(envWith(binding), `{"jsonrpc":"2.0","id":1,"method":"events/subscribe","params":${params}}`);
+      expect(res.status).toBe(200);
+      expect(body.error.code).toBe(code);
+      expect(binding.calls).toHaveLength(0);
+    }
+  });
+
+  it('refuses what the API would refuse as too large before sending it, without echoing it back', async () => {
+    const MARKER = 'zz_client_value_zz';
+    const url = (length: number) => `https://r.example/${'u'.repeat(length - 'https://r.example/'.length)}`;
+    const types = (count: number, length = 8) => Array.from({ length: count }, (_, i) => `${i}`.padEnd(length, 't'));
+    const cases: Array<[string, Record<string, unknown>, boolean]> = [
+      // [what the message names, params, whether unsubscribe takes it too]
+      ['name', { name: `${MARKER}${'n'.repeat(201)}` }, true],
+      ['delivery.url', { delivery: { mode: 'webhook', url: url(4097), secret: SECRET } }, true],
+      ['delivery.secret', { delivery: { mode: 'webhook', url: 'https://r.example/h', secret: `whsec_${'s'.repeat(195)}` } }, false],
+      ['arguments', { arguments: { types: ['invoice.*'], [MARKER]: MARKER } }, true],
+      ['arguments', { arguments: { a: [[MARKER]] } }, true],
+      ['arguments.types', { arguments: { types: [] } }, true],
+      ['arguments.types', { arguments: { types: types(21) } }, true],
+      ['arguments.types', { arguments: { types: types(200_000) } }, true],
+      ['arguments.types', { arguments: { types: [''] } }, true],
+      ['arguments.types', { arguments: { types: [`${MARKER}${'t'.repeat(100)}`] } }, true],
+      ['arguments.types', { arguments: { types: [5] } }, true],
+      ['arguments.types', { arguments: { types: MARKER } }, true],
+      ['arguments.types', { arguments: { types: null } }, true],
+    ];
+    for (const [field, extra, unsubscribeToo] of cases) {
+      for (const method of unsubscribeToo ? ['events/subscribe', 'events/unsubscribe'] : ['events/subscribe']) {
+        const binding = api();
+        const { body } = await send(envWith(binding), method, subscribeParams(extra));
+        const what = `${method} ${field} ${JSON.stringify(extra).slice(0, 80)}`;
+        expect(body.error?.code, what).toBe(INVALID_PARAMS);
+        expect(body.error.message, what).toContain(field);
+        expect(body.error.message, what).not.toContain(MARKER);
+        expect(body.error.message.length, what).toBeLessThan(150);
+        expect(binding.calls, what).toHaveLength(0);
+      }
+    }
+  });
+
+  it('sends what is just inside the limits, and arguments of null or {}', async () => {
+    for (const args of [{ types: Array.from({ length: 20 }, (_, i) => `${i}`.padEnd(100, 't')) }, null, {}]) {
+      const binding = api();
+      const params = subscribeParams({
+        name: 'n'.repeat(200),
+        arguments: args,
+        delivery: { mode: 'webhook', url: `https://r.example/${'u'.repeat(4096 - 18)}`, secret: `whsec_${'s'.repeat(194)}` },
+      });
+      const { body } = await send(envWith(binding), 'events/subscribe', params);
+      expect(body.result?.id).toBe(SUBSCRIBED.id);
+      const sent = JSON.parse(binding.calls[0].body);
+      expect(sent.arguments).toEqual(args);
+      expect([sent.name.length, sent.url.length, sent.secret.length]).toEqual([200, 4096, 200]);
+    }
+  });
 });
 
 describe('Mcp-Name', () => {
@@ -272,9 +417,116 @@ describe('Mcp-Name', () => {
     expect(body.result.id).toBe(SUBSCRIBED.id);
   });
 
+  it('reads only the exact sentinel: lowercase prefix and canonical padding; anything else is the literal value', async () => {
+    // Each padding length decodes: no padding, one "=" and two.
+    for (const name of ['source.abc', 'source.ab', 'source.a']) {
+      expect(decodeHeaderValue(`=?base64?${Buffer.from(name).toString('base64')}?=`)).toBe(name);
+    }
+    const literals = [
+      '=?BASE64?c291cmNlLnN0cmlwZQ==?=',
+      '=?Base64?c291cmNlLnN0cmlwZQ==?=',
+      '=?base64?c291cmNlLnN0cmlwZQ?=',
+      '=?base64?c291cmNlLnN0cmlwZQ=?=',
+      '=?base64?c291cmNlLnN0cmlwZQ===?=',
+      '=?base64?c291cmNlLnN0cmlwZ?=',
+      '=?base64?====?=',
+    ];
+    for (const literal of literals) expect(decodeHeaderValue(literal), literal).toBe(literal);
+    // So a request whose header uses another spelling of source.stripe names something else.
+    for (const header of literals.slice(0, 4)) {
+      const binding = api();
+      const { res, body } = await send(envWith(binding), 'events/subscribe', subscribeParams(), { 'Mcp-Name': header });
+      expect(res.status, header).toBe(400);
+      expect(body.error.code).toBe(HEADER_MISMATCH);
+      expect(binding.calls).toHaveLength(0);
+    }
+  });
+
   it('is not required on events/list', async () => {
     const { res } = await send(envWith(api()), 'events/list', undefined, { 'Mcp-Name': 'anything' });
     expect(res.status).toBe(200);
+  });
+
+  it('refuses a whole batch when it does not match one message: HTTP 400, nothing charged or sent', async () => {
+    // Either order: the mismatch first, or after a message that would otherwise already be running.
+    for (const names of [['source.stripe', 'source.other'], ['source.other', 'source.stripe']]) {
+      const binding = api();
+      const connection = limiter(true);
+      const batch = [...names.map((name, i) => rpc('events/subscribe', subscribeParams({ name }), i + 1)), rpc('ping', undefined, 3)];
+      const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, batch, { 'Mcp-Name': 'source.stripe' }), envWith(binding, { MCP_CONNECTION_LIMITER: connection }), ctxFor());
+      expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error.code).toBe(HEADER_MISMATCH);
+      expect(body.id).toBe(names.indexOf('source.other') + 1);
+      await settle();
+      expect(binding.calls, names.join()).toHaveLength(0);
+      expect(connection.keys).toHaveLength(0);
+    }
+  });
+});
+
+describe('Mcp-Method', () => {
+  it('answers HTTP 400 HeaderMismatch when it names another method, before any API call', async () => {
+    for (const [method, header] of [['events/subscribe', 'events/list'], ['events/list', 'events/subscribe'], ['events/unsubscribe', 'EVENTS/UNSUBSCRIBE']]) {
+      const binding = api();
+      const { res, body } = await send(envWith(binding), method, subscribeParams(), { 'Mcp-Method': header, 'Mcp-Name': 'source.stripe' });
+      expect(res.status, method).toBe(400);
+      expect(body.error.code).toBe(HEADER_MISMATCH);
+      expect(body.error.message).toContain('Mcp-Method');
+      await settle();
+      expect(binding.calls).toHaveLength(0);
+    }
+  });
+
+  it('accepts a header that names the method, plainly or in the Base64 form', async () => {
+    for (const header of ['events/subscribe', `=?base64?${Buffer.from('events/subscribe').toString('base64')}?=`]) {
+      const binding = api();
+      const { res, body } = await send(envWith(binding), 'events/subscribe', subscribeParams(), { 'Mcp-Method': header });
+      expect(res.status).toBe(200);
+      expect(body.result.id).toBe(SUBSCRIBED.id);
+      expect(binding.calls).toHaveLength(1);
+    }
+  });
+
+  it('applies to every method, for both kinds of session', async () => {
+    for (const [method, params] of [['tools/call', { name: 'hookbase_list_sources', arguments: {} }], ['initialize', { protocolVersion: '2025-06-18' }], ['ping', undefined]] as const) {
+      const binding = api();
+      const { res } = await send(envWith(binding), method, params, { 'Mcp-Method': 'tools/list' });
+      expect(res.status, method).toBe(400);
+      expect(binding.calls).toHaveLength(0);
+    }
+    for (const header of ['tools/list', '']) {
+      const keyed = await handleMcpRequest(
+        mcpPost('https://mcp.test/mcp', rpc('ping'), { Authorization: 'Bearer whr_offline_test_key', 'Mcp-Method': header }),
+        'https://api.hookbase.app',
+      );
+      expect(keyed.status, JSON.stringify(header)).toBe(400);
+      expect((await keyed.json()).error.code).toBe(HEADER_MISMATCH);
+    }
+    const keyed = await handleMcpRequest(
+      mcpPost('https://mcp.test/mcp', rpc('ping'), { Authorization: 'Bearer whr_offline_test_key', 'Mcp-Method': 'ping' }),
+      'https://api.hookbase.app',
+    );
+    expect(await keyed.json()).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+  });
+
+  it('refuses a batch whose messages do not all match it, running none of them', async () => {
+    const binding = api();
+    const connection = limiter(true);
+    const env = envWith(binding, { MCP_CONNECTION_LIMITER: connection });
+    const mixed = [rpc('events/list', undefined, 1), rpc('events/subscribe', subscribeParams(), 2)];
+    const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, mixed, { 'Mcp-Method': 'events/list' }), env, ctxFor());
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatchObject({ code: HEADER_MISMATCH });
+    await settle();
+    expect(binding.calls).toHaveLength(0);
+    expect(connection.keys).toHaveLength(0);
+
+    const same = [rpc('events/list', undefined, 1), rpc('events/list', { cursor: 'stripe' }, 2)];
+    const ok = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, same, { 'Mcp-Method': 'events/list' }), env, ctxFor());
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toHaveLength(2);
+    expect(binding.calls).toHaveLength(2);
   });
 });
 
@@ -320,6 +572,18 @@ describe('API answers as JSON-RPC errors', () => {
     },
     {
       what: '422 receiver answered 502',
+      answer: () => json({ error: 'The endpoint answered 502', code: 'CALLBACK_ENDPOINT', reason: 'http_5xx' }, 422),
+      sep: { code: CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_5xx' } },
+      chatgpt: { code: CHATGPT_CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_5xx' } },
+    },
+    {
+      what: '422 receiver answered 404',
+      answer: () => json({ error: 'The endpoint answered 404', code: 'CALLBACK_ENDPOINT', reason: 'http_4xx' }, 422),
+      sep: { code: CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_4xx' } },
+      chatgpt: { code: CHATGPT_CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_4xx' } },
+    },
+    {
+      what: '422 receiver answered 502, in the earlier http_status form',
       answer: () => json({ error: 'non-2xx', code: 'CALLBACK_ENDPOINT', reason: 'http_status', status: 502 }, 422),
       sep: { code: CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_5xx' } },
       chatgpt: { code: CHATGPT_CALLBACK_ENDPOINT_ERROR, data: { reason: 'http_5xx' } },
@@ -366,10 +630,61 @@ describe('API answers as JSON-RPC errors', () => {
     expect(callbackReason('timeout', undefined)).toBe('timeout');
     expect(callbackReason('connection_refused', undefined)).toBe('connection_refused');
     expect(callbackReason('tls_error', undefined)).toBe('tls_error');
+    // The API's form: the status's class, and no status.
+    expect(callbackReason('http_4xx', undefined)).toBe('http_4xx');
+    expect(callbackReason('http_5xx', undefined)).toBe('http_5xx');
+    // The earlier form, still read.
     expect(callbackReason('http_status', 404)).toBe('http_4xx');
     expect(callbackReason('http_status', 503)).toBe('http_5xx');
-    for (const reason of ['redirect', 'bad_response', 'echo', 'mismatch', 'anything']) {
+    expect(callbackReason('http_status', undefined)).toBe('challenge_failed');
+    for (const reason of ['redirect', 'bad_response', 'echo', 'mismatch', 'anything', 'HTTP_5XX', 'http_3xx', undefined]) {
       expect(callbackReason(reason, 302)).toBe('challenge_failed');
+    }
+  });
+
+  it('relays at most 300 characters of an API error message, never half a surrogate pair', async () => {
+    for (const [status, code] of [[400, 'VALIDATION_ERROR'], [403, 'FORBIDDEN'], [404, 'EVENT_NOT_FOUND'], [422, 'CALLBACK_ENDPOINT'], [429, 'RATE_LIMITED']] as const) {
+      const { body } = await send(envWith(api({ subscribe: json({ error: 'e'.repeat(5000), code, reason: 'timeout' }, status) })), 'events/subscribe', subscribeParams());
+      expect(body.error.message, `${status}`).toBe('e'.repeat(300));
+    }
+    const paired = `${'e'.repeat(299)}\u{1F600}${'e'.repeat(10)}`;
+    const { body } = await send(envWith(api({ subscribe: json({ error: paired, code: 'FORBIDDEN' }, 403) })), 'events/subscribe', subscribeParams());
+    expect(body.error.message).toBe('e'.repeat(299));
+    // A short one is relayed whole.
+    const short = await send(envWith(api({ subscribe: json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403) })), 'events/subscribe', subscribeParams());
+    expect(short.body.error.message).toBe('Forbidden');
+  });
+
+  it('answers -32603 for a method that fails, not HTTP 500, and logs only the error class', async () => {
+    // Stands in for a bug anywhere under the method: the module is swapped for one whose subscribe throws.
+    vi.resetModules();
+    vi.doMock('../src/events/index.js', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../src/events/index.js')>()),
+      subscribeEvent: async () => {
+        throw new TypeError(`could not read ${SECRET} for ${UPSTREAM_KEY}`);
+      },
+    }));
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const fresh = await import('../src/oauth/mcp.js');
+      const batch = [rpc('events/subscribe', subscribeParams(), 1), rpc('ping', undefined, 2)];
+      const res = await fresh.handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, batch), envWith(api()), ctxFor());
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(JSON.parse(text)).toEqual([
+        { jsonrpc: '2.0', id: 1, error: { code: INTERNAL_ERROR, message: 'Internal error' } },
+        { jsonrpc: '2.0', id: 2, result: {} },
+      ]);
+      const lines = logged.mock.calls.flat().join('\n');
+      expect(lines).toContain('"error":"TypeError"');
+      for (const leak of [SECRET, UPSTREAM_KEY, 'could not read']) {
+        expect(lines).not.toContain(leak);
+        expect(text).not.toContain(leak);
+      }
+    } finally {
+      logged.mockRestore();
+      vi.doUnmock('../src/events/index.js');
+      vi.resetModules();
     }
   });
 

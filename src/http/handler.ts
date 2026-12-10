@@ -44,7 +44,9 @@ import {
   EVENT_ROUTES,
   EVENTS_EXTENSION,
   HEADER_MISMATCH,
+  INTERNAL_ERROR,
   NAMED_EVENT_METHODS,
+  decodeHeaderValue,
   eventsProfile,
   listEvents,
   mcpNameMatches,
@@ -52,6 +54,7 @@ import {
   unsubscribeEvent,
   type EventsOutcome,
 } from '../events/index.js';
+import { logEvent } from '../oauth/log.js';
 import { AuthError, extractApiKey, resolveConfig } from './auth.js';
 
 const LATEST_PROTOCOL = '2025-06-18';
@@ -203,6 +206,11 @@ export type McpSession = ApiKeySession | OAuthSession;
 interface RequestFacts {
   /** The `Mcp-Name` header, or null when the request had none. */
   mcpName: string | null;
+  /**
+   * The `Mcp-Method` header, decoded once per request (decodeHeaderValue): undefined when the
+   * request had none, null when its Base64 form doesn't decode (which matches no method).
+   */
+  mcpMethod: string | null | undefined;
 }
 
 /** Thrown inside dispatch() to answer the whole HTTP request with `response` instead. */
@@ -247,13 +255,22 @@ async function sessionConfig(session: McpSession, id: JsonRpcId['id']): Promise<
   }
 }
 
-/** Refuses an OAuth operation the grant doesn't cover, in the configured style; null when allowed. */
-function scopeRefusal(session: McpSession, id: JsonRpcId['id'], level: ScopeLevel, what: string): object | null {
+/**
+ * Refuses an OAuth operation the grant doesn't cover, in the configured style unless `style` says
+ * otherwise; null when allowed. With style "http403" it never returns a refusal: it throws.
+ */
+function scopeRefusal(
+  session: McpSession,
+  id: JsonRpcId['id'],
+  level: ScopeLevel,
+  what: string,
+  style?: OAuthSession['challengeStyle'],
+): object | null {
   if (session.kind !== 'oauth' || grantCovers(session.scopes, level)) return null;
   const needed = scopesForLevel(level);
   const description = `${what} needs the ${level} permission, which this connection was not granted.`;
   const refusal = session.insufficientScope(needed, description);
-  if (session.challengeStyle === 'tool_meta') {
+  if ((style ?? session.challengeStyle) === 'tool_meta') {
     // ChatGPT's documented step-up shape: a tool error carrying the challenge in _meta.
     return rpcResult(id, {
       content: [{ type: 'text', text: JSON.stringify({ error: description, code: 'insufficient_scope', requiredScope: needed.join(' ') }, null, 2) }],
@@ -277,6 +294,34 @@ function eventsResponse(id: JsonRpcId['id'], outcome: EventsOutcome) {
   return 'result' in outcome ? rpcResult(id, outcome.result) : rpcError(id, outcome.error.code, outcome.error.message, outcome.error.data);
 }
 
+/** Whether `id` is one JSON-RPC allows: a string, a number, or null (or none, for a notification). */
+function isValidId(id: unknown): id is JsonRpcId['id'] {
+  return id === undefined || id === null || typeof id === 'string' || typeof id === 'number';
+}
+
+/**
+ * The HTTP 400 HeaderMismatch for the first of `messages` the request's routing headers (SEP-2243)
+ * don't describe, or null when they describe them all. `Mcp-Method`, when sent, must be every
+ * message's method. `Mcp-Name`, when sent, must be the event that events/subscribe and
+ * events/unsubscribe name (only checked where those methods are offered). A message that isn't a
+ * request at all is left to dispatch(), which answers it Invalid Request.
+ */
+function routingHeaderRefusal(messages: readonly unknown[], session: McpSession, facts: RequestFacts): Response | null {
+  for (const msg of messages) {
+    if (typeof msg !== 'object' || msg === null || Array.isArray(msg)) continue;
+    const { id, method, params } = msg as Partial<JsonRpcRequest>;
+    if (typeof method !== 'string') continue;
+    const replyId = isValidId(id) ? id : null;
+    if (facts.mcpMethod !== undefined && facts.mcpMethod !== method) {
+      return jsonResponse(rpcError(replyId, HEADER_MISMATCH, 'The Mcp-Method header does not match the method'), 400);
+    }
+    if (eventsAvailable(session) && NAMED_EVENT_METHODS.has(method) && !mcpNameMatches(params, facts.mcpName)) {
+      return jsonResponse(rpcError(replyId, HEADER_MISMATCH, 'The Mcp-Name header does not match params.name'), 400);
+    }
+  }
+  return null;
+}
+
 const API_KEY_INSTRUCTIONS =
   'Hookbase webhook relay. Manage sources, destinations, routes, deliveries, ' +
   'outbound webhooks, and tunnels. All actions are scoped to the API key\'s organization.';
@@ -285,13 +330,26 @@ const OAUTH_INSTRUCTIONS =
   'outbound webhooks, and tunnels. All actions are scoped to the organization this connection was approved for, ' +
   'and only the tools its permissions cover are listed.';
 
-/** Dispatch one JSON-RPC request. Returns a response object, or null for a notification. */
+/**
+ * Dispatch one JSON-RPC request. Returns a response object, or null for a notification. `msg` is
+ * the client's JSON, so it is checked before it is read as a request.
+ */
 async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: RequestFacts): Promise<object | null> {
+  // Not an object (null, a number, an array...), or an id that is not a string or number: there is
+  // no id to answer to, so the error carries a null one, as JSON-RPC says.
+  if (typeof msg !== 'object' || msg === null || Array.isArray(msg) || !isValidId(msg.id)) {
+    return rpcError(null, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
+  }
   const isNotification = msg.id === undefined || msg.id === null;
 
-  if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-    return isNotification ? null : rpcError(msg?.id, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
+  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    return isNotification ? null : rpcError(msg.id, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
   }
+
+  // serve() has checked the routing headers against every message before running any of them; this
+  // is the same check for the one about to run, so no path reaches a method without it.
+  const mismatch = routingHeaderRefusal([msg], session, facts);
+  if (mismatch) throw new HttpOutcome(mismatch);
 
   switch (msg.method) {
     case 'initialize': {
@@ -323,11 +381,13 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
       return rpcResult(msg.id, { tools: session.kind === 'oauth' ? scopedToolList(session.scopes) : toolList() });
 
     case 'tools/call': {
-      const name = msg.params?.name as string | undefined;
+      const name = msg.params?.name;
       const args = (msg.params?.arguments as Record<string, unknown> | undefined) ?? {};
-      const tool = name ? toolByName.get(name) : undefined;
+      const tool = typeof name === 'string' && name ? toolByName.get(name) : undefined;
       if (!tool) {
-        return rpcError(msg.id, INVALID_PARAMS, `Unknown tool: ${name ?? '(none)'}`);
+        // Only a string is put in the message: turning anything else into text could fail (a
+        // deeply nested array overflows the stack).
+        return rpcError(msg.id, INVALID_PARAMS, `Unknown tool: ${typeof name === 'string' && name ? name : '(none)'}`);
       }
 
       if (session.kind === 'oauth' && !oauthToolAvailable(tool.name)) {
@@ -346,7 +406,7 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
         return rpcError(
           msg.id,
           INVALID_PARAMS,
-          `Invalid arguments for ${name}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+          `Invalid arguments for ${tool.name}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
         );
       }
 
@@ -402,8 +462,9 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
     }
 
     case 'resources/read': {
-      const uriStr = msg.params?.uri as string | undefined;
-      if (!uriStr) {
+      const uriStr = msg.params?.uri;
+      // A uri that isn't a string can't be matched, and isn't put in a message (see tools/call).
+      if (typeof uriStr !== 'string' || !uriStr) {
         return rpcError(msg.id, INVALID_PARAMS, 'Missing uri parameter');
       }
       const match = hookbaseResources
@@ -433,18 +494,19 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
       });
 
     case 'prompts/get': {
-      const name = msg.params?.name as string | undefined;
+      const name = msg.params?.name;
       const args = (msg.params?.arguments as Record<string, unknown> | undefined) ?? {};
-      const prompt = name ? promptByName.get(name) : undefined;
+      const prompt = typeof name === 'string' && name ? promptByName.get(name) : undefined;
       if (!prompt) {
-        return rpcError(msg.id, INVALID_PARAMS, `Unknown prompt: ${name ?? '(none)'}`);
+        // As for tools/call: only a string is put in the message.
+        return rpcError(msg.id, INVALID_PARAMS, `Unknown prompt: ${typeof name === 'string' && name ? name : '(none)'}`);
       }
       const parsed = prompt.argsSchema.safeParse(args);
       if (!parsed.success) {
         return rpcError(
           msg.id,
           INVALID_PARAMS,
-          `Invalid arguments for ${name}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
+          `Invalid arguments for ${prompt.name}: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`,
         );
       }
       const result = prompt.getPrompt(parsed.data);
@@ -456,21 +518,28 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
     case 'events/unsubscribe': {
       if (!eventsAvailable(session)) break;
       if (isNotification) return null;
-      // The SEP's routing header, when sent, must name the same event as the body (ChatGPT sends none).
-      if (NAMED_EVENT_METHODS.has(msg.method) && !mcpNameMatches(msg.params, facts.mcpName)) {
-        throw new HttpOutcome(jsonResponse(rpcError(msg.id, HEADER_MISMATCH, 'The Mcp-Name header does not match params.name'), 400));
+      // The Mcp-Name header was checked with the other routing headers, at the top of dispatch().
+      // Always the HTTP 403 challenge, whatever SCOPE_CHALLENGE_STYLE says: tool_meta's refusal is a
+      // tool result, which an events client would take for the method's own result. Throws when
+      // the grant doesn't cover it.
+      scopeRefusal(session, msg.id, EVENTS_SCOPE_LEVEL, 'Receiving events', 'http403');
+      try {
+        const profile = eventsProfile(msg.params, facts.mcpName);
+        const outcome = await runForSession(session, session.config, EVENT_ROUTES, () =>
+          msg.method === 'events/list'
+            ? listEvents(msg.params)
+            : msg.method === 'events/subscribe'
+              ? subscribeEvent(msg.params, profile)
+              : unsubscribeEvent(msg.params, profile),
+        );
+        return eventsResponse(msg.id, outcome);
+      } catch (error) {
+        if (error instanceof HttpOutcome) throw error;
+        // A failure here answers this message, not the whole request (or batch) with an HTTP 500.
+        // Only the error's class is logged: its message could hold the subscription's URL or secret.
+        logEvent('mcp.events_failed', { method: msg.method, error: error instanceof Error ? error.name : typeof error }, 'error');
+        return rpcError(msg.id, INTERNAL_ERROR, 'Internal error');
       }
-      const refused = scopeRefusal(session, msg.id, EVENTS_SCOPE_LEVEL, 'Receiving events');
-      if (refused) return refused;
-      const profile = eventsProfile(msg.params, facts.mcpName);
-      const outcome = await runForSession(session, session.config, EVENT_ROUTES, () =>
-        msg.method === 'events/list'
-          ? listEvents(msg.params)
-          : msg.method === 'events/subscribe'
-            ? subscribeEvent(msg.params, profile)
-            : unsubscribeEvent(msg.params, profile),
-      );
-      return eventsResponse(msg.id, outcome);
     }
   }
   return isNotification ? null : rpcError(msg.id, METHOD_NOT_FOUND, `Method not found: ${msg.method}`);
@@ -485,7 +554,11 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
     return jsonResponse(rpcError(null, PARSE_ERROR, 'Invalid JSON'), 400);
   }
 
-  const facts: RequestFacts = { mcpName: request.headers.get('Mcp-Name') };
+  const mcpMethod = request.headers.get('Mcp-Method');
+  const facts: RequestFacts = {
+    mcpName: request.headers.get('Mcp-Name'),
+    mcpMethod: mcpMethod === null ? undefined : decodeHeaderValue(mcpMethod),
+  };
   try {
     // Batch: process each, return only the non-notification responses.
     if (Array.isArray(body)) {
@@ -495,6 +568,11 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       if (session.kind === 'oauth' && body.length > MAX_OAUTH_BATCH) {
         return jsonResponse(rpcError(null, INVALID_REQUEST, `A batch may hold at most ${MAX_OAUTH_BATCH} messages`), 400);
       }
+      // Every message is checked against the routing headers before any is charged or run: the
+      // messages run side by side, so a refusal found while running would come after the others
+      // had already reached the API.
+      const mismatch = routingHeaderRefusal(body, session, facts);
+      if (mismatch) return mismatch;
       if (session.kind === 'oauth') {
         const refused = await session.admit(body.length);
         if (refused) return refused;
@@ -506,6 +584,8 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
     }
 
+    const mismatch = routingHeaderRefusal([body], session, facts);
+    if (mismatch) return mismatch;
     if (session.kind === 'oauth') {
       const refused = await session.admit(1);
       if (refused) return refused;
