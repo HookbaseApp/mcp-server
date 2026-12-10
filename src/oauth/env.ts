@@ -51,6 +51,12 @@ export interface Env {
   FRONTEND_URL?: string;
   /** How a call outside the grant is refused: "http403" (default) or "tool_meta". */
   SCOPE_CHALLENGE_STYLE?: string;
+  /**
+   * "true" offers MCP Events (src/events/) to OAuth sessions: initialize advertises it and
+   * events/* are answered. Anything else answers events/* with -32601. The API's own MCP_EVENTS
+   * switch and pilot list still decide per organization.
+   */
+  MCP_EVENTS_ENABLED?: string;
   /** The library's grant, token and transaction store. */
   OAUTH_KV?: KvNamespace;
   /** Service binding to the API Worker's private McpGateway entrypoint. */

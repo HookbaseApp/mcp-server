@@ -13,11 +13,18 @@
  * checked), confirm and status (the connection's key as Bearer), plus one ordinary API route
  * (GET /api/organizations/:orgId/sources) that only an active connection's key may call. Every
  * call is recorded with the way it arrived (`kind`: tool, internal or api).
+ *
+ * MCP Events: GET /api/organizations/:orgId/mcp-events, POST .../subscriptions (created, then a
+ * refresh) and POST .../unsubscribe (404 SUBSCRIPTION_NOT_FOUND when there is none), for an active
+ * connection's key over the gateway's fetch only, as the API's agent gate allows.
  */
 import { WorkerEntrypoint } from 'cloudflare:workers';
 
 let failConfirm = false;
 let counter = 0;
+
+/** Live MCP Events subscriptions, by connection id, event name and URL. */
+const subscriptions = new Map();
 
 const consents = new Map();
 const connections = new Map();
@@ -124,6 +131,41 @@ async function handle(req, kind) {
     const connection = connectionForKey(req);
     if (!connection || !connection.active || connection.orgId !== sources[1]) return json({ error: 'Invalid API key' }, 401);
     return json({ sources: [{ id: 'src_1', name: 'GitHub', slug: 'github' }], pagination: { page: 1, pageSize: 20, total: 1 } });
+  }
+
+  const events = /^\/api\/organizations\/([^/]+)\/mcp-events(\/subscriptions|\/unsubscribe)?$/.exec(path);
+  if (events) {
+    const connection = connectionForKey(req);
+    if (!connection || !connection.active || connection.orgId !== events[1]) return json({ error: 'Invalid API key' }, 401);
+    if (kind !== 'tool') return json({ error: 'Only an AI app connected with OAuth', code: 'MCP_CONNECTION_REQUIRED' }, 403);
+    if (req.method === 'GET' && !events[2]) {
+      return json({
+        events: [{ name: 'source.github', title: 'GitHub', delivery: ['webhook'], inputSchema: { type: 'object' }, payloadSchema: { type: 'object' } }],
+        nextCursor: null,
+      });
+    }
+    if (body.name !== 'source.github') return json({ error: `No event named ${body.name}`, code: 'EVENT_NOT_FOUND' }, 404);
+    const key = `${connection.id}|${body.name}|${body.url}`;
+    if (req.method === 'POST' && events[2] === '/subscriptions') {
+      const created = !subscriptions.has(key);
+      subscriptions.set(key, { profile: body.profile, ttlMs: body.ttlMs });
+      return json({
+        id: 'sub_00000000000000000000000000000001',
+        name: body.name,
+        status: 'active',
+        expiresAt: '2026-12-11T00:00:00.000Z',
+        refreshBefore: '2026-12-10T21:36:00.000Z',
+        created,
+        reactivated: false,
+        deliveryStatus: { lastDeliveryAt: null, lastError: null, failedSince: null },
+        current: subscriptions.size,
+        max: 3,
+      });
+    }
+    if (req.method === 'POST' && events[2] === '/unsubscribe') {
+      if (!subscriptions.delete(key)) return json({ error: 'No such subscription', code: 'SUBSCRIPTION_NOT_FOUND' }, 404);
+      return json({ id: 'sub_00000000000000000000000000000001', ended: true });
+    }
   }
 
   return json({ error: 'Not found' }, 404);

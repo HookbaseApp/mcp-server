@@ -50,6 +50,12 @@ export function oauthToolAvailable(toolName: string): boolean {
 export const RESOURCE_SCOPE_LEVEL: ScopeLevel = 'read';
 
 /**
+ * MCP Events (events/list, events/subscribe, events/unsubscribe) need this: receiving events is
+ * reading, and the consent page's "Read only" says it includes them.
+ */
+export const EVENTS_SCOPE_LEVEL: ScopeLevel = 'read';
+
+/**
  * Every scope an operation at `level` needs, baseline included, as an insufficient_scope
  * challenge names them: a client treats the list as complete and asks for all of it.
  */

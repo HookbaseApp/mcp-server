@@ -8,7 +8,8 @@
  *
  * Supported methods: initialize, notifications/initialized, ping, tools/list,
  * tools/call, resources/list, resources/templates/list, resources/read,
- * prompts/list, prompts/get.
+ * prompts/list, prompts/get; and, for an OAuth session with MCP Events on, events/list,
+ * events/subscribe and events/unsubscribe (src/events/).
  *
  * Two kinds of session reach dispatch():
  * - API key (handleMcpRequest): a `whr_` bearer key (see auth.ts). Org resolution is deferred
@@ -33,11 +34,24 @@ import {
   grantCovers,
   grantLevel,
   RESOURCE_SCOPE_LEVEL,
+  EVENTS_SCOPE_LEVEL,
   scopesForLevel,
   toolScopeLevel,
   oauthToolAvailable,
   type ScopeLevel,
 } from '../oauth/scopes.js';
+import {
+  EVENT_ROUTES,
+  EVENTS_EXTENSION,
+  HEADER_MISMATCH,
+  NAMED_EVENT_METHODS,
+  eventsProfile,
+  listEvents,
+  mcpNameMatches,
+  subscribeEvent,
+  unsubscribeEvent,
+  type EventsOutcome,
+} from '../events/index.js';
 import { AuthError, extractApiKey, resolveConfig } from './auth.js';
 
 const LATEST_PROTOCOL = '2025-06-18';
@@ -46,7 +60,7 @@ const SUPPORTED_PROTOCOLS = new Set([LATEST_PROTOCOL, '2025-03-26', '2024-11-05'
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Protocol-Version',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Method, Mcp-Name',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -135,8 +149,8 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function rpcError(id: JsonRpcId['id'], code: number, message: string) {
-  return { jsonrpc: '2.0' as const, id: id ?? null, error: { code, message } };
+function rpcError(id: JsonRpcId['id'], code: number, message: string, data?: Record<string, unknown>) {
+  return { jsonrpc: '2.0' as const, id: id ?? null, error: { code, message, ...(data ? { data } : {}) } };
 }
 function rpcResult(id: JsonRpcId['id'], result: unknown) {
   return { jsonrpc: '2.0' as const, id: id ?? null, result };
@@ -170,6 +184,8 @@ export interface OAuthSession {
   scopes: readonly string[];
   /** How a call outside the grant is refused. */
   challengeStyle: 'http403' | 'tool_meta';
+  /** MCP Events (MCP_EVENTS_ENABLED): advertised in initialize, and events/* answered. */
+  eventsEnabled: boolean;
   /** The HTTP 403 (with its insufficient_scope challenge) for an operation that needs `scopes`. */
   insufficientScope(scopes: ScopeLevel[], description: string): Response;
   /** The HTTP 401 invalid_token response for a grant that stopped working. */
@@ -182,6 +198,12 @@ export interface OAuthSession {
 }
 
 export type McpSession = ApiKeySession | OAuthSession;
+
+/** What dispatch() needs from the HTTP request besides the message. */
+interface RequestFacts {
+  /** The `Mcp-Name` header, or null when the request had none. */
+  mcpName: string | null;
+}
 
 /** Thrown inside dispatch() to answer the whole HTTP request with `response` instead. */
 class HttpOutcome extends Error {
@@ -242,6 +264,19 @@ function scopeRefusal(session: McpSession, id: JsonRpcId['id'], level: ScopeLeve
   throw new HttpOutcome(refusal);
 }
 
+/**
+ * Whether this session is offered MCP Events: an OAuth session with it switched on. API-key
+ * sessions never are, and get -32601 as a server without the extension answers. The grant's scope
+ * is checked per request, as for tools.
+ */
+function eventsAvailable(session: McpSession): session is OAuthSession {
+  return session.kind === 'oauth' && session.eventsEnabled;
+}
+
+function eventsResponse(id: JsonRpcId['id'], outcome: EventsOutcome) {
+  return 'result' in outcome ? rpcResult(id, outcome.result) : rpcError(id, outcome.error.code, outcome.error.message, outcome.error.data);
+}
+
 const API_KEY_INSTRUCTIONS =
   'Hookbase webhook relay. Manage sources, destinations, routes, deliveries, ' +
   'outbound webhooks, and tunnels. All actions are scoped to the API key\'s organization.';
@@ -251,7 +286,7 @@ const OAUTH_INSTRUCTIONS =
   'and only the tools its permissions cover are listed.';
 
 /** Dispatch one JSON-RPC request. Returns a response object, or null for a notification. */
-async function dispatch(msg: JsonRpcRequest, session: McpSession): Promise<object | null> {
+async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: RequestFacts): Promise<object | null> {
   const isNotification = msg.id === undefined || msg.id === null;
 
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
@@ -268,6 +303,8 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession): Promise<objec
           tools: { listChanged: false },
           resources: { listChanged: false },
           prompts: { listChanged: false },
+          // Both spellings: the SEP's extension entry, and the top-level `events` ChatGPT reads.
+          ...(eventsAvailable(session) ? { events: {}, extensions: { [EVENTS_EXTENSION]: {} } } : {}),
         },
         serverInfo: { name: 'hookbase', version: pkg.version },
         instructions: session.kind === 'oauth' ? OAUTH_INSTRUCTIONS : API_KEY_INSTRUCTIONS,
@@ -414,9 +451,29 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession): Promise<objec
       return rpcResult(msg.id, { description: prompt.description, ...result });
     }
 
-    default:
-      return isNotification ? null : rpcError(msg.id, METHOD_NOT_FOUND, `Method not found: ${msg.method}`);
+    case 'events/list':
+    case 'events/subscribe':
+    case 'events/unsubscribe': {
+      if (!eventsAvailable(session)) break;
+      if (isNotification) return null;
+      // The SEP's routing header, when sent, must name the same event as the body (ChatGPT sends none).
+      if (NAMED_EVENT_METHODS.has(msg.method) && !mcpNameMatches(msg.params, facts.mcpName)) {
+        throw new HttpOutcome(jsonResponse(rpcError(msg.id, HEADER_MISMATCH, 'The Mcp-Name header does not match params.name'), 400));
+      }
+      const refused = scopeRefusal(session, msg.id, EVENTS_SCOPE_LEVEL, 'Receiving events');
+      if (refused) return refused;
+      const profile = eventsProfile(msg.params, facts.mcpName);
+      const outcome = await runForSession(session, session.config, EVENT_ROUTES, () =>
+        msg.method === 'events/list'
+          ? listEvents(msg.params)
+          : msg.method === 'events/subscribe'
+            ? subscribeEvent(msg.params, profile)
+            : unsubscribeEvent(msg.params, profile),
+      );
+      return eventsResponse(msg.id, outcome);
+    }
   }
+  return isNotification ? null : rpcError(msg.id, METHOD_NOT_FOUND, `Method not found: ${msg.method}`);
 }
 
 /** Parses the JSON-RPC body and answers it for `session`. The caller has checked the method. */
@@ -428,6 +485,7 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
     return jsonResponse(rpcError(null, PARSE_ERROR, 'Invalid JSON'), 400);
   }
 
+  const facts: RequestFacts = { mcpName: request.headers.get('Mcp-Name') };
   try {
     // Batch: process each, return only the non-notification responses.
     if (Array.isArray(body)) {
@@ -442,7 +500,7 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
         if (refused) return refused;
       }
       const responses = (
-        await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, session)))
+        await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, session, facts)))
       ).filter((r): r is object => r !== null);
       // All notifications → 202 with no body.
       return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
@@ -452,7 +510,7 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       const refused = await session.admit(1);
       if (refused) return refused;
     }
-    const response = await dispatch(body as JsonRpcRequest, session);
+    const response = await dispatch(body as JsonRpcRequest, session, facts);
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
     }

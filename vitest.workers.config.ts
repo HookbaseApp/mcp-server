@@ -29,6 +29,8 @@ export default defineWorkersConfig({
             FRONTEND_URL: 'https://www.test',
             HOOKBASE_API_URL: 'https://api.test',
             SCOPE_CHALLENGE_STYLE: 'http403',
+            // wrangler.jsonc ships it off; the events flow needs it on.
+            MCP_EVENTS_ENABLED: 'true',
           },
           serviceBindings: {
             API_GATEWAY: { name: 'fake-api', entrypoint: 'McpGateway' },
