@@ -77,6 +77,7 @@ export async function handleOAuthMcp(request: Request, env: Env, ctx: OAuthConte
     admit: (messages) => checkMcpRateLimits(env, { connectionId: connection.connectionId, orgId: connection.orgId }, undefined, messages),
     scopes: auth.scope,
     challengeStyle: scopeChallengeStyle(env),
+    eventsEnabled: env.MCP_EVENTS_ENABLED === 'true',
     insufficientScope: (scopes, description) => insufficientScope(auth, scopes, description),
     invalidToken: (description) => invalidTokenResponse(env, description),
     // Some API routes answer 401 for reasons other than the caller's key, so a 401 alone never

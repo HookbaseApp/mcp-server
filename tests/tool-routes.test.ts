@@ -13,6 +13,7 @@ import { z } from '../src/lib/zod.js';
 import { allTools, toolsets, runWithConfig, toolInputSchema, parseToolArgs, type HookbaseTool } from '../src/catalog.js';
 import { toolRequestAllowed } from '../src/oauth/gateway.js';
 import { hookbaseResources, RESOURCE_ROUTES } from '../src/resources/index.js';
+import { EVENT_ROUTES, listEvents, subscribeEvent, unsubscribeEvent } from '../src/events/index.js';
 
 const ORG = '00000000-0000-4000-8000-0000000000aa';
 const API = 'https://api.test';
@@ -247,5 +248,46 @@ describe('resource routes', () => {
       }
     }, { fetch });
     expect([...seen].sort()).toEqual([...new Set(RESOURCE_ROUTES.map(normalize))].sort());
+  });
+});
+
+describe('event routes', () => {
+  it('EVENT_ROUTES is exactly what events/* call, and each call passes the gateway check', async () => {
+    const seen = new Set<string>();
+    const fetch = async (input: Request | string | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = String(input);
+      expect(toolRequestAllowed(method, url, API, { routes: EVENT_ROUTES, orgId: ORG }), `${method} ${url}`).toBe(true);
+      seen.add(routeOf(method, url, new Set()));
+      return new Response(JSON.stringify({ events: [], nextCursor: null, id: 'sub_1', ended: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    const key = { name: 'source.stripe', delivery: { mode: 'webhook', url: 'https://r.example/h', secret: 'whsec_x' } };
+    await runWithConfig({ apiUrl: API, apiKey: 'whr_test', orgId: ORG, orgSlug: 'acme' }, async () => {
+      await listEvents(undefined);
+      await listEvents({ cursor: '../../internal/mcp/consents' });
+      await subscribeEvent(key, 'sep');
+      await unsubscribeEvent(key, 'chatgpt');
+    }, { fetch });
+    expect([...seen].sort()).toEqual([...EVENT_ROUTES].sort());
+  });
+
+  it('keeps a hostile event name or URL in the body, never in the path', async () => {
+    const sent: string[] = [];
+    const fetch = async (input: Request | string | URL) => {
+      sent.push(String(input));
+      return new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } });
+    };
+    const hostile = { name: '../../internal/mcp/redeem', delivery: { url: 'https://r.example/../x', secret: 'whsec_x' } };
+    await runWithConfig({ apiUrl: API, apiKey: 'whr_test', orgId: ORG, orgSlug: 'acme' }, async () => {
+      await subscribeEvent(hostile, 'sep');
+      await unsubscribeEvent(hostile, 'sep');
+    }, { fetch });
+    expect(sent).toEqual([
+      `${API}/api/organizations/${ORG}/mcp-events/subscriptions`,
+      `${API}/api/organizations/${ORG}/mcp-events/unsubscribe`,
+    ]);
   });
 });
