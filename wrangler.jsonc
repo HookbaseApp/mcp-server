@@ -22,9 +22,10 @@
     "FRONTEND_URL": "https://www.hookbase.app",
     // How a tool call outside the grant is refused: "http403" or "tool_meta" (see handler.ts).
     "SCOPE_CHALLENGE_STYLE": "http403",
-    // MCP Events (src/events/) for OAuth sessions. "false" until the API's MCP_EVENTS is on; the
-    // API still decides per organization. Rollback: deploy with --var MCP_EVENTS_ENABLED:false.
-    "MCP_EVENTS_ENABLED": "false",
+    // MCP Events (src/events/) for OAuth sessions: advertised in initialize, and events/* answered.
+    // The API still decides per organization (its MCP_EVENTS and MCP_EVENTS_ORGS). Rollback: deploy
+    // with --var MCP_EVENTS_ENABLED:false.
+    "MCP_EVENTS_ENABLED": "true",
   },
 
   // Custom domain — wrangler provisions the DNS record + cert on deploy (hookbase.app
@@ -79,6 +80,7 @@
       "vars": {
         "OAUTH_ENABLED": "true",
         "SCOPE_CHALLENGE_STYLE": "http403",
+        // Off until the API's staging MCP_EVENTS is on.
         "MCP_EVENTS_ENABLED": "false",
       },
       "services": [
