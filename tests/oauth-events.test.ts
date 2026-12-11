@@ -161,10 +161,13 @@ describe('MCP Events capability gate', () => {
 });
 
 describe('wrangler.jsonc', () => {
-  it('ships MCP Events off in production and in staging (staging vars are not inherited)', () => {
+  it('ships MCP Events on in production and off in staging (staging vars are not inherited)', () => {
     const config = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-    expect(config.match(/"MCP_EVENTS_ENABLED":\s*"false"/g)).toHaveLength(2);
-    expect(config).not.toMatch(/"MCP_EVENTS_ENABLED":\s*"true"/);
+    const staging = config.indexOf('"staging": {');
+    expect(staging).toBeGreaterThan(0);
+    const flag = /"MCP_EVENTS_ENABLED":\s*"(?:true|false)"/g;
+    expect(config.slice(0, staging).match(flag)).toEqual(['"MCP_EVENTS_ENABLED": "true"']);
+    expect(config.slice(staging).match(flag)).toEqual(['"MCP_EVENTS_ENABLED": "false"']);
   });
 });
 
