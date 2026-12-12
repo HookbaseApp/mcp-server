@@ -26,6 +26,12 @@
     // The API still decides per organization (its MCP_EVENTS and MCP_EVENTS_ORGS). Rollback: deploy
     // with --var MCP_EVENTS_ENABLED:false.
     "MCP_EVENTS_ENABLED": "true",
+    // MCP protocol revision 2026-07-28 on /mcp (src/http/protocol2026.ts): server/discover, and
+    // requests that carry the per-request _meta envelope. "false" serves those requests exactly as
+    // before (server/discover answers -32601). Turning it on moves every client that probes with
+    // server/discover first (the v2 SDK's default) from 2025-06-18 to 2026-07-28, so check ChatGPT
+    // against it before it goes on where ChatGPT connects.
+    "MCP_PROTOCOL_2026_07_28": "false",
   },
 
   // Custom domain — wrangler provisions the DNS record + cert on deploy (hookbase.app
@@ -82,6 +88,8 @@
         "SCOPE_CHALLENGE_STYLE": "http403",
         // Off until the API's staging MCP_EVENTS is on.
         "MCP_EVENTS_ENABLED": "false",
+        // Off until it has been checked here (see the top-level comment).
+        "MCP_PROTOCOL_2026_07_28": "false",
       },
       "services": [
         { "binding": "API", "service": "apihookbaseappstaging" },

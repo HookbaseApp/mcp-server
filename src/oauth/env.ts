@@ -57,6 +57,12 @@ export interface Env {
    * switch and pilot list still decide per organization.
    */
   MCP_EVENTS_ENABLED?: string;
+  /**
+   * "true" serves MCP protocol revision 2026-07-28 on /mcp (src/http/protocol2026.ts), for API-key
+   * and OAuth sessions: server/discover, and requests that carry the per-request _meta envelope.
+   * Anything else serves those requests exactly as before (server/discover gets -32601).
+   */
+  MCP_PROTOCOL_2026_07_28?: string;
   /** The library's grant, token and transaction store. */
   OAUTH_KV?: KvNamespace;
   /** Service binding to the API Worker's private McpGateway entrypoint. */
