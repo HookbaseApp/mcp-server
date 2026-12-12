@@ -11,6 +11,10 @@
  * prompts/list, prompts/get; and, for an OAuth session with MCP Events on, events/list,
  * events/subscribe and events/unsubscribe (src/events/).
  *
+ * With MCP_PROTOCOL_2026_07_28 on, a request whose params._meta names a protocol version is a
+ * 2026-07-28 request (protocol2026.ts): it is checked, then served by serveModern(), which adds
+ * server/discover and drops initialize, ping and batches. Every other request is served as before.
+ *
  * Two kinds of session reach dispatch():
  * - API key (handleMcpRequest): a `whr_` bearer key (see auth.ts). Org resolution is deferred
  *   until the first request that needs API access (tools/call, resources/list, resources/read)
@@ -56,6 +60,7 @@ import {
 } from '../events/index.js';
 import { logEvent } from '../oauth/log.js';
 import { AuthError, extractApiKey, resolveConfig } from './auth.js';
+import { MODERN_METHODS, MODERN_PROTOCOL, classifyMessage, stampResult, type ModernMessage } from './protocol2026.js';
 
 const LATEST_PROTOCOL = '2025-06-18';
 const SUPPORTED_PROTOCOLS = new Set([LATEST_PROTOCOL, '2025-03-26', '2024-11-05']);
@@ -166,6 +171,8 @@ export interface ApiKeySession {
   apiUrl: string;
   /** Sends the API requests (src/http/upstream.ts); the global fetch when omitted. */
   fetch?: Fetch;
+  /** MCP_PROTOCOL_2026_07_28: serve 2026-07-28 requests (protocol2026.ts). Off when omitted. */
+  protocol2026?: boolean;
 }
 
 /** An OAuth session, built by src/oauth/mcp.ts from a validated access token. */
@@ -189,6 +196,8 @@ export interface OAuthSession {
   challengeStyle: 'http403' | 'tool_meta';
   /** MCP Events (MCP_EVENTS_ENABLED): advertised in initialize, and events/* answered. */
   eventsEnabled: boolean;
+  /** MCP_PROTOCOL_2026_07_28: serve 2026-07-28 requests (protocol2026.ts). Off when omitted. */
+  protocol2026?: boolean;
   /** The HTTP 403 (with its insufficient_scope challenge) for an operation that needs `scopes`. */
   insufficientScope(scopes: ScopeLevel[], description: string): Response;
   /** The HTTP 401 invalid_token response for a grant that stopped working. */
@@ -433,6 +442,17 @@ const OAUTH_INSTRUCTIONS =
   'outbound webhooks, and tunnels. All actions are scoped to the organization this connection was approved for, ' +
   'and only the tools its permissions cover are listed.';
 
+const SERVER_INFO = { name: 'hookbase', version: pkg.version };
+
+/** Both spellings of MCP Events where it is offered: the SEP's extension entry, and the top-level `events` ChatGPT reads. */
+function eventsCapabilities(session: McpSession) {
+  return eventsAvailable(session) ? { events: {}, extensions: { [EVENTS_EXTENSION]: {} } } : {};
+}
+
+function instructionsFor(session: McpSession): string {
+  return session.kind === 'oauth' ? OAUTH_INSTRUCTIONS : API_KEY_INSTRUCTIONS;
+}
+
 /**
  * Dispatch one JSON-RPC request. Returns a response object, or null for a notification. `message`
  * is the client's JSON, so it is checked before it is read as a request (readRequest).
@@ -464,11 +484,10 @@ async function dispatch(message: unknown, session: McpSession, facts: RequestFac
           tools: { listChanged: false },
           resources: { listChanged: false },
           prompts: { listChanged: false },
-          // Both spellings: the SEP's extension entry, and the top-level `events` ChatGPT reads.
-          ...(eventsAvailable(session) ? { events: {}, extensions: { [EVENTS_EXTENSION]: {} } } : {}),
+          ...eventsCapabilities(session),
         },
-        serverInfo: { name: 'hookbase', version: pkg.version },
-        instructions: session.kind === 'oauth' ? OAUTH_INSTRUCTIONS : API_KEY_INSTRUCTIONS,
+        serverInfo: SERVER_INFO,
+        instructions: instructionsFor(session),
       });
     }
 
@@ -637,6 +656,58 @@ async function dispatch(message: unknown, session: McpSession, facts: RequestFac
   return isNotification ? null : rpcError(msg.id, METHOD_NOT_FOUND, `Method not found: ${msg.method}`);
 }
 
+const EVENTS_METHODS: ReadonlySet<string> = new Set(['events/list', 'events/subscribe', 'events/unsubscribe']);
+
+/**
+ * server/discover's result, before stampResult(). The capabilities are initialize's, without
+ * `listChanged` (2026 sends list changes only over subscriptions/listen, which isn't offered), and
+ * the server's identity goes in `_meta`, not the body.
+ */
+function discoverResult(session: McpSession) {
+  return {
+    supportedVersions: [MODERN_PROTOCOL],
+    capabilities: { tools: {}, resources: {}, prompts: {}, ...eventsCapabilities(session) },
+    instructions: instructionsFor(session),
+  };
+}
+
+/**
+ * Answers a 2026-07-28 message that classifyMessage() let through. The rate limits are charged as
+ * for any single request. A notification is accepted and nothing runs (none of the 2026 ones asks
+ * this server to do anything). A request runs through dispatch(), so the routing-header and scope
+ * checks are the same as before, and its result gets the fields 2026 requires (stampResult).
+ */
+async function serveModern(message: ModernMessage, session: McpSession, facts: RequestFacts): Promise<Response> {
+  const request: JsonRpcRequest = {
+    jsonrpc: '2.0',
+    id: message.id,
+    method: message.method,
+    ...(message.params ? { params: message.params } : {}),
+  };
+  // The events Mcp-Name check, before the charge, as on the existing single-request path.
+  const mismatch = routingHeaderRefusal([request], session, facts);
+  if (mismatch) return mismatch;
+  if (session.kind === 'oauth') {
+    const refused = await session.admit(1);
+    if (refused) return refused;
+  }
+  if (message.notification) return new Response(null, { status: 202, headers: CORS_HEADERS });
+
+  const { id, method } = message;
+  if (method === 'server/discover') {
+    return jsonResponse(rpcResult(id, stampResult(method, discoverResult(session), SERVER_INFO)));
+  }
+  // A method 2026 doesn't have (initialize, ping...) or this session isn't offered: 404, as the
+  // reference server answers a method missing from the revision's registry.
+  if (!MODERN_METHODS.has(method) && !(eventsAvailable(session) && EVENTS_METHODS.has(method))) {
+    return jsonResponse(rpcError(id, METHOD_NOT_FOUND, `Method not found: ${method}`), 404);
+  }
+  const reply = await dispatch(request, session, facts);
+  if (reply === null) return new Response(null, { status: 202, headers: CORS_HEADERS });
+  if (!('result' in reply)) return jsonResponse(reply);
+  return jsonResponse({ ...reply, result: stampResult(method, reply.result, SERVER_INFO) });
+}
+
 /** Parses the JSON-RPC body and answers it for `session`. The caller has checked the method. */
 async function serve(request: Request, session: McpSession): Promise<Response> {
   let body: unknown;
@@ -652,6 +723,18 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
     mcpMethod: mcpMethod === null ? undefined : decodeHeaderValue(mcpMethod),
   };
   try {
+    // 2026-07-28 (MCP_PROTOCOL_2026_07_28): a message that claims it is checked and served by
+    // serveModern(), and a batch holding one is refused. Everything else goes on as before.
+    if (session.protocol2026) {
+      const route = classifyMessage(body, {
+        protocolVersion: request.headers.get('MCP-Protocol-Version'),
+        mcpMethod: facts.mcpMethod,
+        mcpName: facts.mcpName,
+      });
+      if (route.kind === 'refuse') return jsonResponse(rpcError(route.id, route.code, route.message, route.data), route.status);
+      if (route.kind === 'modern') return await serveModern(route, session, facts);
+    }
+
     // Batch: process each, return only the non-notification responses.
     if (Array.isArray(body)) {
       if (body.length === 0) {
@@ -713,7 +796,11 @@ function preflight(request: Request): Response | null {
  * Entry point for the Worker. Handles one HTTP request to the MCP endpoint with a `whr_` API key.
  * `options.fetch` sends its API requests (the API service binding in the Worker).
  */
-export async function handleMcpRequest(request: Request, apiUrl: string, options: { fetch?: Fetch } = {}): Promise<Response> {
+export async function handleMcpRequest(
+  request: Request,
+  apiUrl: string,
+  options: { fetch?: Fetch; protocol2026?: boolean } = {},
+): Promise<Response> {
   const early = preflight(request);
   if (early) return early;
 
@@ -730,7 +817,13 @@ export async function handleMcpRequest(request: Request, apiUrl: string, options
     throw error;
   }
 
-  return serve(request, { kind: 'apiKey', apiKey, apiUrl, ...(options.fetch ? { fetch: options.fetch } : {}) });
+  return serve(request, {
+    kind: 'apiKey',
+    apiKey,
+    apiUrl,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.protocol2026 ? { protocol2026: true } : {}),
+  });
 }
 
 /**

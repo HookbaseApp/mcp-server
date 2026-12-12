@@ -78,6 +78,7 @@ export async function handleOAuthMcp(request: Request, env: Env, ctx: OAuthConte
     scopes: auth.scope,
     challengeStyle: scopeChallengeStyle(env),
     eventsEnabled: env.MCP_EVENTS_ENABLED === 'true',
+    protocol2026: env.MCP_PROTOCOL_2026_07_28 === 'true',
     insufficientScope: (scopes, description) => insufficientScope(auth, scopes, description),
     invalidToken: (description) => invalidTokenResponse(env, description),
     // Some API routes answer 401 for reasons other than the caller's key, so a 401 alone never

@@ -138,7 +138,10 @@ async function routeLegacy(request: Request, env: Env): Promise<Response> {
   }
   if (url.pathname === '/' || url.pathname === '/mcp') {
     if (!apiUrl) return apiUrlMissing();
-    return handleMcpRequest(request, apiUrl, { fetch: apiBindingFetch(env.API, request) });
+    return handleMcpRequest(request, apiUrl, {
+      fetch: apiBindingFetch(env.API, request),
+      protocol2026: env.MCP_PROTOCOL_2026_07_28 === 'true',
+    });
   }
   if (url.pathname === '/mcp/server-card' || url.pathname === '/.well-known/mcp/server-card.json') {
     const card = buildServerCard(`https://${url.host}`, pkg.version);
