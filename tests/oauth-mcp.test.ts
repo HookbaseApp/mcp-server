@@ -326,6 +326,188 @@ describe('OAuth /mcp sessions', () => {
       expect(await res.json()).toHaveLength(50);
       expect(connection.keys).toHaveLength(0);
     });
+
+    describe('scope refusals', () => {
+      /** Lets a message the handler didn't wait for reach the binding before its calls are counted. */
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+      /** A tools/call; `id` undefined makes it a notification. */
+      const tool = (id: number | null | undefined, name: string, args: Record<string, unknown> = {}) => ({
+        jsonrpc: '2.0',
+        ...(id === undefined ? {} : { id }),
+        method: 'tools/call',
+        params: { name, arguments: args },
+      });
+      const createSource = (id?: number | null) => tool(id, 'hookbase_create_source', { name: 'x', slug: 'x', provider: 'github' });
+      const deleteSource = (id?: number | null) => tool(id, 'hookbase_delete_source', { source_id: 'src_1' });
+      /** An API that answers every route, so whatever a message runs succeeds. */
+      const anyApi = () =>
+        scriptedBinding((_req, url) => {
+          if (url.pathname.endsWith('/status')) return json({ active: true, scopes: ['read'] });
+          if (url.pathname.endsWith('/webhook-endpoints')) return json({ data: [] });
+          if (url.pathname.includes('/webhook-endpoints/')) return json({ data: { id: 'ep_1' } });
+          return json({ sources: [], tunnels: [], events: [], source: { id: 'src_1', slug: 's', name: 'S' } });
+        });
+
+      it('refuses the whole batch with the 403 before anything is charged or sent, whichever message is out of scope', async () => {
+        for (const messages of [[createSource(1), deleteSource(2)], [deleteSource(1), createSource(2)]]) {
+          const connection = limiter(true);
+          const org = limiter(true);
+          const binding = anyApi();
+          const { env } = envWith(binding, { MCP_CONNECTION_LIMITER: connection, MCP_ORG_LIMITER: org });
+          const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, messages), env, ctxFor(['read', 'write']));
+          expect(res.status).toBe(403);
+          const challenge = res.headers.get('WWW-Authenticate') ?? '';
+          expect(challenge).toContain('error="insufficient_scope"');
+          expect(challenge).toContain('scope="read write delete"');
+          expect((await res.json()).error).toBe('insufficient_scope');
+          // The allowed create never ran: not even in the background, after the 403 was sent.
+          await settle();
+          expect(binding.calls).toHaveLength(0);
+          expect(connection.keys).toHaveLength(0);
+          expect(org.keys).toHaveLength(0);
+        }
+      });
+
+      it('answers the refusal of the first message out of scope, as dispatch did', async () => {
+        for (const [messages, scope] of [
+          [[createSource(1), deleteSource(2)], 'read write'],
+          [[deleteSource(1), createSource(2)], 'read write delete'],
+        ] as const) {
+          const { env } = envWith(anyApi());
+          const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, messages), env, ctxFor(['read']));
+          expect(res.status).toBe(403);
+          expect(res.headers.get('WWW-Authenticate')).toContain(`scope="${scope}"`);
+        }
+      });
+
+      it('refuses a tools/call notification out of scope too, as dispatch does', async () => {
+        const binding = anyApi();
+        const { env } = envWith(binding);
+        const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, [listSources(1), createSource()]), env, ctxFor(['read']));
+        expect(res.status).toBe(403);
+        await settle();
+        expect(binding.calls).toHaveLength(0);
+      });
+
+      it('refuses events/* with the 403 under tool_meta too, before anything is charged', async () => {
+        for (const method of ['events/list', 'events/subscribe', 'events/unsubscribe']) {
+          const connection = limiter(true);
+          const binding = anyApi();
+          const { env } = envWith(binding, { MCP_EVENTS_ENABLED: 'true', SCOPE_CHALLENGE_STYLE: 'tool_meta', MCP_CONNECTION_LIMITER: connection });
+          const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, [rpc('ping', undefined, 1), rpc(method, { name: 'source.stripe' }, 2)]), env, ctxFor(['write']));
+          expect(res.status, method).toBe(403);
+          expect(res.headers.get('WWW-Authenticate')).toContain('scope="read"');
+          expect(connection.keys).toHaveLength(0);
+          expect(binding.calls).toHaveLength(0);
+        }
+      });
+
+      it('keeps tool_meta refusals per message: the rest of the batch runs', async () => {
+        const connection = limiter(true);
+        const binding = anyApi();
+        const { env } = envWith(binding, { SCOPE_CHALLENGE_STYLE: 'tool_meta', MCP_CONNECTION_LIMITER: connection });
+        const res = await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, [createSource(1), listSources(2)]), env, ctxFor(['read']));
+        expect(res.status).toBe(200);
+        expect(res.headers.get('WWW-Authenticate')).toBeNull();
+        const [refused, listed] = await res.json();
+        expect(refused.id).toBe(1);
+        expect(refused.result.isError).toBe(true);
+        expect(refused.result._meta['mcp/www_authenticate'][0]).toContain('scope="read write"');
+        expect(listed.id).toBe(2);
+        expect(listed.result.isError).toBe(false);
+        expect(binding.calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual(['GET /api/organizations/org-1/sources']);
+        expect(connection.keys).toHaveLength(2);
+      });
+
+      it('leaves a single request as it was: charged first, then refused (or 429 when the limiter refuses)', async () => {
+        const connection = limiter(true);
+        const binding = anyApi();
+        const { env } = envWith(binding, { MCP_CONNECTION_LIMITER: connection });
+        const res = await handleOAuthMcp(call('hookbase_delete_source', { source_id: 'src_1' }), env, ctxFor(['read', 'write']));
+        expect(res.status).toBe(403);
+        expect(connection.keys).toEqual(['connection:conn-1']);
+        expect(binding.calls).toHaveLength(0);
+
+        const limited = envWith(anyApi(), { MCP_CONNECTION_LIMITER: limiter(false) });
+        const refused = await handleOAuthMcp(call('hookbase_delete_source', { source_id: 'src_1' }), limited.env, ctxFor(['read', 'write']));
+        expect(refused.status).toBe(429);
+      });
+
+      describe('refuses a batch exactly when dispatch would refuse one of its messages', () => {
+        // [what, message, whether it is answered with the 403 on a grant that covers nothing, with
+        // the http403 style and MCP Events on]
+        const cases: Array<[string, unknown, boolean]> = [
+          ['a write tool', createSource(1), true],
+          ['a write tool as a notification', createSource(), true],
+          ['a write tool with a null id', createSource(null), true],
+          ['a delete tool', deleteSource(1), true],
+          ['a read tool', listSources(1), true],
+          ['resources/list', rpc('resources/list', undefined, 1), true],
+          ['resources/list as a notification', { jsonrpc: '2.0', method: 'resources/list' }, true],
+          ['resources/read of a resource', rpc('resources/read', { uri: 'hookbase://endpoints/ep_1' }, 1), true],
+          ['events/list', rpc('events/list', undefined, 1), true],
+          ['events/subscribe', rpc('events/subscribe', { name: 'source.stripe' }, 1), true],
+          ['events/unsubscribe', rpc('events/unsubscribe', { name: 'source.stripe' }, 1), true],
+          ['an unknown tool', tool(1, 'hookbase_no_such_tool'), false],
+          ['a tools/call without a name', rpc('tools/call', { arguments: {} }, 1), false],
+          ['a tools/call whose name is not a string', rpc('tools/call', { name: 5 }, 1), false],
+          ['a tools/call whose params are a string', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: 'hookbase_delete_source' }, false],
+          ['a tools/call whose params are a list', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: ['hookbase_delete_source'] }, false],
+          ...OAUTH_UNAVAILABLE_TOOLS.map((name): [string, unknown, boolean] => [`${name}, never offered over OAuth`, tool(1, name, { name: 'k', key_id: 'key_1' }), false]),
+          ['resources/read of an unknown resource', rpc('resources/read', { uri: 'hookbase://nope/1' }, 1), false],
+          ['resources/read without a uri', rpc('resources/read', {}, 1), false],
+          ['resources/read whose uri is not a string', rpc('resources/read', { uri: ['hookbase://endpoints/ep_1'] }, 1), false],
+          ['resources/templates/list', rpc('resources/templates/list', undefined, 1), false],
+          ['events/list as a notification', { jsonrpc: '2.0', method: 'events/list' }, false],
+          ['events/subscribe with a null id', rpc('events/subscribe', { name: 'source.stripe' }, null), false],
+          ['tools/list', rpc('tools/list', undefined, 1), false],
+          ['initialize', rpc('initialize', { protocolVersion: '2025-06-18' }, 1), false],
+          ['prompts/list', rpc('prompts/list', undefined, 1), false],
+          ['an unknown method', rpc('tools/destroy', { name: 'hookbase_delete_source' }, 1), false],
+          ['another JSON-RPC version', { jsonrpc: '1.0', id: 1, method: 'tools/call', params: { name: 'hookbase_delete_source' } }, false],
+          ['an object id', { jsonrpc: '2.0', id: {}, method: 'resources/list' }, false],
+          ['a method that is not a string', { jsonrpc: '2.0', id: 1, method: ['resources/list'] }, false],
+          ['not an object', 'resources/list', false],
+          ['null', null, false],
+        ];
+
+        const single = async (message: unknown, env: Env, scopes: string[]) =>
+          (await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, message), env, ctxFor(scopes))).status;
+        const batched = async (message: unknown, env: Env, scopes: string[]) =>
+          (await handleOAuthMcp(mcpPost(`${ISSUER}/mcp`, [message, rpc('ping', undefined, 99)]), env, ctxFor(scopes))).status;
+
+        it('pins which messages dispatch refuses with the 403', async () => {
+          for (const [what, message, refused] of cases) {
+            const { env } = envWith(anyApi(), { MCP_EVENTS_ENABLED: 'true' });
+            expect(await single(message, env, ['write']) === 403, what).toBe(refused);
+          }
+        });
+
+        it('for every grant, challenge style and MCP Events setting', async () => {
+          const grants = [['write'], ['read'], ['read', 'write'], ['read', 'write', 'delete']];
+          const refusedBatches: Array<[string, ReturnType<typeof anyApi>]> = [];
+          for (const scopes of grants) {
+            for (const style of ['http403', 'tool_meta']) {
+              for (const events of ['true', 'false']) {
+                for (const [what, message] of cases) {
+                  const extra = { MCP_EVENTS_ENABLED: events, SCOPE_CHALLENGE_STYLE: style };
+                  const alone = await single(message, envWith(anyApi(), extra).env, scopes);
+                  const binding = anyApi();
+                  const inBatch = await batched(message, envWith(binding, extra).env, scopes);
+                  const label = `${what} | ${scopes.join(' ')} | ${style} | events ${events}`;
+                  expect(inBatch === 403, label).toBe(alone === 403);
+                  if (inBatch === 403) refusedBatches.push([label, binding]);
+                  else expect(inBatch, label).toBe(200);
+                }
+              }
+            }
+          }
+          expect(refusedBatches.length).toBeGreaterThan(0);
+          await settle();
+          for (const [label, binding] of refusedBatches) expect(binding.calls, label).toHaveLength(0);
+        }, 30_000);
+      });
+    });
   });
 
   it('refuses props that are not a Hookbase connection', async () => {
