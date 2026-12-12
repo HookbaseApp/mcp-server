@@ -255,30 +255,41 @@ async function sessionConfig(session: McpSession, id: JsonRpcId['id']): Promise<
   }
 }
 
+/** A scope check dispatch() makes before running a message. */
+interface ScopeCheck {
+  level: ScopeLevel;
+  /** The operation, as the refusal names it. */
+  what: string;
+  /** How a refusal is made when it doesn't follow the session's challengeStyle. */
+  style?: OAuthSession['challengeStyle'];
+}
+
 /**
- * Refuses an OAuth operation the grant doesn't cover, in the configured style unless `style` says
- * otherwise; null when allowed. With style "http403" it never returns a refusal: it throws.
+ * How `check` refuses an OAuth operation the grant doesn't cover, in the session's style unless the
+ * check fixes one: `http`, the HTTP 403 with its insufficient_scope challenge, which answers the
+ * whole request; or `reply` (tool_meta), a tool error that answers this message alone. Null when
+ * there is no check or the grant covers it.
  */
 function scopeRefusal(
   session: McpSession,
   id: JsonRpcId['id'],
-  level: ScopeLevel,
-  what: string,
-  style?: OAuthSession['challengeStyle'],
-): object | null {
-  if (session.kind !== 'oauth' || grantCovers(session.scopes, level)) return null;
-  const needed = scopesForLevel(level);
-  const description = `${what} needs the ${level} permission, which this connection was not granted.`;
+  check: ScopeCheck | null,
+): { http: Response } | { reply: object } | null {
+  if (!check || session.kind !== 'oauth' || grantCovers(session.scopes, check.level)) return null;
+  const needed = scopesForLevel(check.level);
+  const description = `${check.what} needs the ${check.level} permission, which this connection was not granted.`;
   const refusal = session.insufficientScope(needed, description);
-  if ((style ?? session.challengeStyle) === 'tool_meta') {
+  if ((check.style ?? session.challengeStyle) === 'tool_meta') {
     // ChatGPT's documented step-up shape: a tool error carrying the challenge in _meta.
-    return rpcResult(id, {
-      content: [{ type: 'text', text: JSON.stringify({ error: description, code: 'insufficient_scope', requiredScope: needed.join(' ') }, null, 2) }],
-      isError: true,
-      _meta: { 'mcp/www_authenticate': [refusal.headers.get('WWW-Authenticate') ?? ''] },
-    });
+    return {
+      reply: rpcResult(id, {
+        content: [{ type: 'text', text: JSON.stringify({ error: description, code: 'insufficient_scope', requiredScope: needed.join(' ') }, null, 2) }],
+        isError: true,
+        _meta: { 'mcp/www_authenticate': [refusal.headers.get('WWW-Authenticate') ?? ''] },
+      }),
+    };
   }
-  throw new HttpOutcome(refusal);
+  return { http: refusal };
 }
 
 /**
@@ -288,6 +299,98 @@ function scopeRefusal(
  */
 function eventsAvailable(session: McpSession): session is OAuthSession {
   return session.kind === 'oauth' && session.eventsEnabled;
+}
+
+/** Whether `msg` is a notification: dispatch() takes a null id for none. */
+const isNotificationMessage = (msg: JsonRpcRequest) => msg.id === undefined || msg.id === null;
+
+/**
+ * `msg` as a request dispatch() runs, or the reply it gets instead: Invalid Request, or nothing for
+ * a notification. `msg` is the client's JSON, so it is checked before it is read as a request.
+ */
+function readRequest(msg: unknown): { request: JsonRpcRequest } | { reply: object | null } {
+  // Not an object (null, a number, an array...), or an id that is not a string or number: there is
+  // no id to answer to, so the error carries a null one, as JSON-RPC says.
+  if (typeof msg !== 'object' || msg === null || Array.isArray(msg) || !isValidId((msg as JsonRpcId).id)) {
+    return { reply: rpcError(null, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request') };
+  }
+  const request = msg as JsonRpcRequest;
+  if (request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
+    return { reply: isNotificationMessage(request) ? null : rpcError(request.id, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request') };
+  }
+  return { request };
+}
+
+/** The tool a tools/call names; undefined when its name isn't a tool's. */
+function namedTool(params: JsonRpcRequest['params']): HookbaseTool | undefined {
+  const name = params?.name;
+  return typeof name === 'string' && name ? toolByName.get(name) : undefined;
+}
+
+/** The resource `uri` names, with its variables; undefined when it names none. */
+function matchResource(uri: string) {
+  const match = hookbaseResources
+    .map((def) => ({ def, variables: def.template.uriTemplate.match(uri) }))
+    .find((m) => m.variables !== null);
+  return match?.variables ? { def: match.def, variables: match.variables } : undefined;
+}
+
+/**
+ * The scope check dispatch() makes before running `msg`, or null when it makes none: an API-key
+ * session, a method that needs no scope, or a message dispatch() answers without running anything
+ * (an unknown tool, a tool no OAuth connection gets, a resource that doesn't exist, events/* where
+ * MCP Events isn't offered, or an events/* notification).
+ *
+ * Every scope check dispatch() makes comes from here, and serve() uses it to refuse a batch before
+ * any of it runs, so the two can't disagree. Whatever dispatch() answers before the check must
+ * also make this null.
+ */
+function scopeCheck(msg: JsonRpcRequest, session: McpSession): ScopeCheck | null {
+  if (session.kind !== 'oauth') return null;
+  switch (msg.method) {
+    case 'tools/call': {
+      const tool = namedTool(msg.params);
+      if (!tool || !oauthToolAvailable(tool.name)) return null;
+      return { level: toolScopeLevel(tool.name), what: tool.name };
+    }
+    case 'resources/list':
+      return { level: RESOURCE_SCOPE_LEVEL, what: 'Listing resources' };
+    case 'resources/read': {
+      // A grant that covers it needs no check, so the URI is matched only when it could be refused:
+      // the match is the one costly test here (up to a megabyte of URI against each template), and
+      // for a batch it runs before the rate limits.
+      if (grantCovers(session.scopes, RESOURCE_SCOPE_LEVEL)) return null;
+      const uri = msg.params?.uri;
+      if (typeof uri !== 'string' || !uri || !matchResource(uri)) return null;
+      return { level: RESOURCE_SCOPE_LEVEL, what: 'Reading a resource' };
+    }
+    case 'events/list':
+    case 'events/subscribe':
+    case 'events/unsubscribe':
+      if (!eventsAvailable(session) || isNotificationMessage(msg)) return null;
+      // Always the HTTP 403 challenge, whatever SCOPE_CHALLENGE_STYLE says: tool_meta's refusal is a
+      // tool result, which an events client would take for the method's own result.
+      return { level: EVENTS_SCOPE_LEVEL, what: 'Receiving events', style: 'http403' };
+    default:
+      return null;
+  }
+}
+
+/**
+ * The HTTP 403 for the first of a batch's `messages` that dispatch() would refuse with it, or null.
+ * The messages run side by side, so a 403 found while running would replace the whole response
+ * after the others had already reached the API, and their results would be lost. A tool_meta
+ * refusal answers its own message, so it is left to dispatch().
+ */
+function batchScopeRefusal(messages: readonly unknown[], session: McpSession): Response | null {
+  if (session.kind !== 'oauth') return null;
+  for (const msg of messages) {
+    const read = readRequest(msg);
+    if (!('request' in read)) continue;
+    const refused = scopeRefusal(session, read.request.id, scopeCheck(read.request, session));
+    if (refused && 'http' in refused) return refused.http;
+  }
+  return null;
 }
 
 function eventsResponse(id: JsonRpcId['id'], outcome: EventsOutcome) {
@@ -331,25 +434,25 @@ const OAUTH_INSTRUCTIONS =
   'and only the tools its permissions cover are listed.';
 
 /**
- * Dispatch one JSON-RPC request. Returns a response object, or null for a notification. `msg` is
- * the client's JSON, so it is checked before it is read as a request.
+ * Dispatch one JSON-RPC request. Returns a response object, or null for a notification. `message`
+ * is the client's JSON, so it is checked before it is read as a request (readRequest).
  */
-async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: RequestFacts): Promise<object | null> {
-  // Not an object (null, a number, an array...), or an id that is not a string or number: there is
-  // no id to answer to, so the error carries a null one, as JSON-RPC says.
-  if (typeof msg !== 'object' || msg === null || Array.isArray(msg) || !isValidId(msg.id)) {
-    return rpcError(null, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
-  }
-  const isNotification = msg.id === undefined || msg.id === null;
-
-  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-    return isNotification ? null : rpcError(msg.id, INVALID_REQUEST, 'Invalid JSON-RPC 2.0 request');
-  }
+async function dispatch(message: unknown, session: McpSession, facts: RequestFacts): Promise<object | null> {
+  const read = readRequest(message);
+  if ('reply' in read) return read.reply;
+  const msg = read.request;
+  const isNotification = isNotificationMessage(msg);
 
   // serve() has checked the routing headers against every message before running any of them; this
   // is the same check for the one about to run, so no path reaches a method without it.
   const mismatch = routingHeaderRefusal([msg], session, facts);
   if (mismatch) throw new HttpOutcome(mismatch);
+
+  // Every scope check, for every method (scopeCheck). For a batch, serve() has already refused any
+  // message this would answer with the HTTP 403, so here that only happens for a single request.
+  const refused = scopeRefusal(session, msg.id, scopeCheck(msg, session));
+  if (refused && 'http' in refused) throw new HttpOutcome(refused.http);
+  if (refused) return refused.reply;
 
   switch (msg.method) {
     case 'initialize': {
@@ -383,7 +486,7 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
     case 'tools/call': {
       const name = msg.params?.name;
       const args = (msg.params?.arguments as Record<string, unknown> | undefined) ?? {};
-      const tool = typeof name === 'string' && name ? toolByName.get(name) : undefined;
+      const tool = namedTool(msg.params);
       if (!tool) {
         // Only a string is put in the message: turning anything else into text could fail (a
         // deeply nested array overflows the stack).
@@ -398,8 +501,6 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
           `${tool.name} is not available over an OAuth connection: managing API keys and other credentials needs a person signed in to the Hookbase dashboard.`,
         );
       }
-      const refused = scopeRefusal(session, msg.id, toolScopeLevel(tool.name), tool.name);
-      if (refused) return refused;
 
       const parsed = tool.inputSchema.safeParse(args);
       if (!parsed.success) {
@@ -442,8 +543,6 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
       });
 
     case 'resources/list': {
-      const refused = scopeRefusal(session, msg.id, RESOURCE_SCOPE_LEVEL, 'Listing resources');
-      if (refused) return refused;
       const resolved = await sessionConfig(session, msg.id);
       if ('error' in resolved) return resolved.error;
       const resources = await runForSession(session, resolved.config, RESOURCE_ROUTES, async () => {
@@ -467,14 +566,10 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
       if (typeof uriStr !== 'string' || !uriStr) {
         return rpcError(msg.id, INVALID_PARAMS, 'Missing uri parameter');
       }
-      const match = hookbaseResources
-        .map((def) => ({ def, variables: def.template.uriTemplate.match(uriStr) }))
-        .find((m) => m.variables !== null);
-      if (!match || !match.variables) {
+      const match = matchResource(uriStr);
+      if (!match) {
         return rpcError(msg.id, INVALID_PARAMS, `Resource not found: ${uriStr}`);
       }
-      const refused = scopeRefusal(session, msg.id, RESOURCE_SCOPE_LEVEL, 'Reading a resource');
-      if (refused) return refused;
       const resolved = await sessionConfig(session, msg.id);
       if ('error' in resolved) return resolved.error;
       const { def, variables } = match;
@@ -518,11 +613,8 @@ async function dispatch(msg: JsonRpcRequest, session: McpSession, facts: Request
     case 'events/unsubscribe': {
       if (!eventsAvailable(session)) break;
       if (isNotification) return null;
-      // The Mcp-Name header was checked with the other routing headers, at the top of dispatch().
-      // Always the HTTP 403 challenge, whatever SCOPE_CHALLENGE_STYLE says: tool_meta's refusal is a
-      // tool result, which an events client would take for the method's own result. Throws when
-      // the grant doesn't cover it.
-      scopeRefusal(session, msg.id, EVENTS_SCOPE_LEVEL, 'Receiving events', 'http403');
+      // The Mcp-Name header was checked with the other routing headers, and the grant's scope (always
+      // with the HTTP 403 challenge), at the top of dispatch().
       try {
         const profile = eventsProfile(msg.params, facts.mcpName);
         const outcome = await runForSession(session, session.config, EVENT_ROUTES, () =>
@@ -573,12 +665,16 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       // had already reached the API.
       const mismatch = routingHeaderRefusal(body, session, facts);
       if (mismatch) return mismatch;
+      // The same for the scope checks that answer with the HTTP 403 (a single request is charged
+      // first, as before: dispatch() refuses it).
+      const outOfScope = batchScopeRefusal(body, session);
+      if (outOfScope) return outOfScope;
       if (session.kind === 'oauth') {
         const refused = await session.admit(body.length);
         if (refused) return refused;
       }
       const responses = (
-        await Promise.all(body.map((m) => dispatch(m as JsonRpcRequest, session, facts)))
+        await Promise.all(body.map((m) => dispatch(m, session, facts)))
       ).filter((r): r is object => r !== null);
       // All notifications → 202 with no body.
       return responses.length ? jsonResponse(responses) : new Response(null, { status: 202, headers: CORS_HEADERS });
@@ -590,7 +686,7 @@ async function serve(request: Request, session: McpSession): Promise<Response> {
       const refused = await session.admit(1);
       if (refused) return refused;
     }
-    const response = await dispatch(body as JsonRpcRequest, session, facts);
+    const response = await dispatch(body, session, facts);
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
     }
