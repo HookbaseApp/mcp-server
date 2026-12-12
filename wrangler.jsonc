@@ -80,8 +80,8 @@
       "vars": {
         "OAUTH_ENABLED": "true",
         "SCOPE_CHALLENGE_STYLE": "http403",
-        // Off until the API's staging MCP_EVENTS is on.
-        "MCP_EVENTS_ENABLED": "false",
+        // On, as in production. The API's staging MCP_EVENTS must be on too (deploy that first).
+        "MCP_EVENTS_ENABLED": "true",
       },
       "services": [
         { "binding": "API", "service": "apihookbaseappstaging" },
