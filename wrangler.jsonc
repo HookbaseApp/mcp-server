@@ -5,7 +5,10 @@
   // The stdio transport (dist/index.js, published to npm) is unaffected by this.
   "name": "hookbase-mcp",
   "main": "src/worker.ts",
-  "compatibility_date": "2025-06-01",
+  // The date the locked workerd ships with (package-lock.json). workerd refuses a newer date, so
+  // wrangler dev would not start. Bump it together with wrangler. npm run test:workers runs on
+  // @cloudflare/vitest-pool-workers' own older workerd, which falls back to 2026-03-10.
+  "compatibility_date": "2026-08-25",
   // global_fetch_strictly_public: OAuth client ids are URLs this Worker fetches (CIMD), so global
   // fetch() must never reach a private or same-zone address. The library refuses CIMD without it.
   // CIMD is the only global fetch left: the API-key path calls the API over the API binding
