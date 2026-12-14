@@ -2,7 +2,7 @@
  * Filter tools for MCP server
  */
 
-import { z, MAX_COLLECTION } from '../lib/zod.js';
+import { z, MAX_COLLECTION, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
 const operatorEnum = z.enum([
@@ -21,7 +21,10 @@ const operatorEnum = z.enum([
 const conditionSchema = z.object({
   field: z.string().describe('Dot-path into the payload (e.g. "data.amount")'),
   operator: operatorEnum,
-  value: z.unknown().optional().describe('Comparison value (omit for exists/not_exists)'),
+  value: z.unknown().optional().describe(
+    'Comparison value (omit for exists/not_exists). With operator regex, a pattern that can backtrack catastrophically is refused when saved (400, code REGEX_UNSAFE): ' +
+    REGEX_REWRITE_HINT + '.',
+  ),
 });
 
 export const filterTools = [
@@ -74,7 +77,7 @@ export const filterTools = [
       logic?: 'AND' | 'OR';
     }) => {
       const result = await api.createFilter(args);
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Filter created', filter: result.data?.filter };
     },
   },
@@ -99,7 +102,7 @@ export const filterTools = [
     }) => {
       const { filter_id, ...rest } = args;
       const result = await api.updateFilter(filter_id, rest);
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Filter updated' };
     },
   },

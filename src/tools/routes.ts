@@ -2,7 +2,7 @@
  * Route tools for MCP server
  */
 
-import { z, MAX_COLLECTION, pageInputs, PAGED_LIST_NOTE } from '../lib/zod.js';
+import { z, MAX_COLLECTION, pageInputs, PAGED_LIST_NOTE, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,7 +22,10 @@ const filterConditionSchema = z.object({
   field: z.string().describe('JSON path to the field (e.g., "body.event", "headers.x-event-type")'),
   operator: z.enum(['equals', 'not_equals', 'contains', 'starts_with', 'ends_with', 'exists', 'not_exists', 'greater_than', 'less_than', 'regex'])
     .describe('Comparison operator for the filter condition'),
-  value: z.string().optional().describe('Value to compare against (not needed for exists/not_exists)'),
+  value: z.string().optional().describe(
+    'Value to compare against (not needed for exists/not_exists). With operator regex, a pattern that can backtrack catastrophically is refused (400, code REGEX_UNSAFE): ' +
+    REGEX_REWRITE_HINT + '.',
+  ),
 }).strict();
 
 // Shadow traffic: a route to a shadow destination is a shadow route (api utils/shadow.ts). Its

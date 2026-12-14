@@ -17,21 +17,27 @@ export interface ApiResponse<T> {
   code?: string;
   reason?: string;
   retryAfter?: number;
+  // What was wrong with the input when `error` alone doesn't say: a zod refusal is
+  // {error: "Invalid input", details: {formErrors, fieldErrors}}, with the reason only in fieldErrors.
+  details?: string | Record<string, unknown>;
 }
 
-type ErrorFields = Pick<ApiResponse<unknown>, 'code' | 'reason' | 'retryAfter'>;
+type ErrorFields = Pick<ApiResponse<unknown>, 'code' | 'reason' | 'retryAfter' | 'details'>;
 
 function errorFields(body: unknown): ErrorFields {
   if (!body || typeof body !== 'object') return {};
-  const { code, reason, retryAfter } = body as Record<string, unknown>;
+  const { code, reason, retryAfter, details } = body as Record<string, unknown>;
   return {
     ...(typeof code === 'string' && code ? { code } : {}),
     ...(typeof reason === 'string' && reason ? { reason } : {}),
     ...(typeof retryAfter === 'number' && Number.isFinite(retryAfter) ? { retryAfter } : {}),
+    ...((typeof details === 'string' && details) || (details && typeof details === 'object' && !Array.isArray(details))
+      ? { details: details as string | Record<string, unknown> }
+      : {}),
   };
 }
 
-/** A failed call as a tool result: the error text, plus code, reason and retryAfter when the API sent them. */
+/** A failed call as a tool result: the error text, plus code, reason, retryAfter and details when the API sent them. */
 export function toolError(result: ApiResponse<unknown>): { error: string } & ErrorFields {
   return {
     error: result.error ?? 'Request failed',

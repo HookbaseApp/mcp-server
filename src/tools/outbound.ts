@@ -3,7 +3,7 @@
  * Applications, Endpoints, and Subscriptions
  */
 
-import { z, boundedRecord, MAX_COLLECTION } from '../lib/zod.js';
+import { z, boundedRecord, MAX_COLLECTION, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
 // ============================================================================
@@ -595,7 +595,9 @@ export const subscriptionTools = [
       filter_expression: z.string().optional().describe(
         'JSONata expression evaluated against the event payload at send time (max 1000 chars). The endpoint receives the event only when ' +
         'the result is truthy by JSONata\'s `$boolean` rules (`false`, `0`, `""`, `[]` and a path that matches nothing mean skip). ' +
-        '`$eventType` and `$labels` are bound. An expression that fails at send time counts as no match; one that doesn\'t compile is rejected when saved.',
+        '`$eventType` and `$labels` are bound. An expression that fails at send time counts as no match; one that doesn\'t compile is rejected when saved. ' +
+        'A `/…/` regex literal in it that can backtrack catastrophically is refused when saved too (400 "Invalid input", the reason in details.fieldErrors.filterExpression): ' +
+        REGEX_REWRITE_HINT + '.',
       ),
       label_filters: boundedRecord(z.union([z.string(), z.array(z.string()).max(MAX_COLLECTION)])).optional().describe('Label filters to match against event labels (e.g., {"environment": "production"} or {"region": ["us-east", "us-west"]})'),
       label_filter_mode: z.enum(['all', 'any']).optional().describe('Filter mode: "all" requires all filters to match (AND), "any" requires at least one filter to match (OR). Default: "all"'),
@@ -624,7 +626,7 @@ export const subscriptionTools = [
         isEnabled: args.is_enabled,
       });
       if (result.error) {
-        return { error: result.error };
+        return api.toolError(result);
       }
       return {
         message: 'Subscription created successfully',
@@ -661,7 +663,7 @@ export const subscriptionTools = [
         isEnabled: args.is_enabled,
       });
       if (result.error) {
-        return { error: result.error };
+        return api.toolError(result);
       }
       return { message: 'Subscription updated successfully', subscription: result.data?.data };
     },

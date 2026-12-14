@@ -2,7 +2,7 @@
  * Redaction policy tools for MCP server
  */
 
-import { z, boundedRecord } from '../lib/zod.js';
+import { z, boundedRecord, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
 const ruleSchema = z.object({
@@ -11,7 +11,10 @@ const ruleSchema = z.object({
       'path: one dotted path into the payload ("user.ssn", "items[0].card"); field_name: every payload key with exactly this name, at any depth; ' +
       'regex_value: every string field value the regex matches; header: the header with this name (case-insensitive)',
     ),
-    value: z.string().min(1).max(500).describe('The path, key name, regex or header name'),
+    value: z.string().min(1).max(500).describe(
+      'The path, key name, regex or header name. A regex_value regex that can backtrack catastrophically is refused (400, code INVALID_RULES): ' +
+      REGEX_REWRITE_HINT + '.',
+    ),
     flags: z.string().max(10).optional().describe('Regex flags for regex_value, such as "i"'),
   }).describe('What the rule applies to'),
   action: z.object({
@@ -77,13 +80,13 @@ export const redactionPolicyTools = [
         rules: args.rules,
         scope: args.scope,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Redaction policy created', id: result.data?.id };
     },
   },
   {
     name: 'hookbase_update_redaction_policy',
-    description: 'Update a redaction policy. PUT semantics — pass the full policy state (name, rules, scope, isActive). Optional source_id reassigns the policy. Cache busts on save but org-wide policies (sourceId null) may take up to 5 min to propagate.',
+    description: 'Update a redaction policy. PUT semantics — pass the full policy state (name, rules, scope, isActive). Optional source_id reassigns the policy. Cache busts on save but org-wide policies (sourceId null) may take up to 5 min to propagate. Saving with is_active false skips the backtracking check on regex_value rules (an inactive policy never runs), so a policy holding an unsafe regex can always be turned off.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PUT /redaction-policies/:id'],
     inputSchema: z.object({
@@ -109,7 +112,7 @@ export const redactionPolicyTools = [
         scope: args.scope,
         isActive: args.is_active,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Redaction policy updated' };
     },
   },
@@ -141,7 +144,7 @@ export const redactionPolicyTools = [
         payload: args.payload,
         headers: args.headers,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return result.data;
     },
   },
