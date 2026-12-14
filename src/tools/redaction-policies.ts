@@ -86,7 +86,7 @@ export const redactionPolicyTools = [
   },
   {
     name: 'hookbase_update_redaction_policy',
-    description: 'Update a redaction policy. PUT semantics — pass the full policy state (name, rules, scope, isActive). Optional source_id reassigns the policy. Cache busts on save but org-wide policies (sourceId null) may take up to 5 min to propagate.',
+    description: 'Update a redaction policy. PUT semantics — pass the full policy state (name, rules, scope, isActive). Optional source_id reassigns the policy. Cache busts on save but org-wide policies (sourceId null) may take up to 5 min to propagate. Saving with is_active false skips the backtracking check on regex_value rules (an inactive policy never runs), so a policy holding an unsafe regex can always be turned off.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     routes: ['PUT /redaction-policies/:id'],
     inputSchema: z.object({
