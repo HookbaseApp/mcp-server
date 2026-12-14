@@ -2,8 +2,12 @@
  * Schema tools for MCP server
  */
 
-import { z } from '../lib/zod.js';
+import { z, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
+
+// The API checks the patterns its validator runs: the root's and those under properties and items.
+const JSON_SCHEMA_DESCRIPTION = 'A valid JSON Schema object. A `pattern` at its root or under properties or items that can backtrack catastrophically is refused (400, code REGEX_UNSAFE): ' +
+  REGEX_REWRITE_HINT + '.';
 
 export const schemaTools = [
   {
@@ -40,7 +44,7 @@ export const schemaTools = [
     inputSchema: z.object({
       name: z.string(),
       description: z.string().optional(),
-      json_schema: z.record(z.string(), z.unknown()).describe('A valid JSON Schema object'),
+      json_schema: z.record(z.string(), z.unknown()).describe(JSON_SCHEMA_DESCRIPTION),
     }).strict(),
     handler: async (args: {
       name: string;
@@ -52,7 +56,7 @@ export const schemaTools = [
         description: args.description,
         jsonSchema: args.json_schema,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Schema created', schema: result.data?.schema };
     },
   },
@@ -65,7 +69,7 @@ export const schemaTools = [
       schema_id: z.string(),
       name: z.string().optional(),
       description: z.string().nullable().optional(),
-      json_schema: z.record(z.string(), z.unknown()).optional(),
+      json_schema: z.record(z.string(), z.unknown()).optional().describe(JSON_SCHEMA_DESCRIPTION),
     }).strict(),
     handler: async (args: {
       schema_id: string;
@@ -78,7 +82,7 @@ export const schemaTools = [
         description: args.description,
         jsonSchema: args.json_schema,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Schema updated' };
     },
   },

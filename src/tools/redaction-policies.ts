@@ -2,7 +2,7 @@
  * Redaction policy tools for MCP server
  */
 
-import { z, boundedRecord } from '../lib/zod.js';
+import { z, boundedRecord, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
 const ruleSchema = z.object({
@@ -11,7 +11,10 @@ const ruleSchema = z.object({
       'path: one dotted path into the payload ("user.ssn", "items[0].card"); field_name: every payload key with exactly this name, at any depth; ' +
       'regex_value: every string field value the regex matches; header: the header with this name (case-insensitive)',
     ),
-    value: z.string().min(1).max(500).describe('The path, key name, regex or header name'),
+    value: z.string().min(1).max(500).describe(
+      'The path, key name, regex or header name. A regex_value regex that can backtrack catastrophically is refused (400, code INVALID_RULES): ' +
+      REGEX_REWRITE_HINT + '.',
+    ),
     flags: z.string().max(10).optional().describe('Regex flags for regex_value, such as "i"'),
   }).describe('What the rule applies to'),
   action: z.object({
@@ -77,7 +80,7 @@ export const redactionPolicyTools = [
         rules: args.rules,
         scope: args.scope,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Redaction policy created', id: result.data?.id };
     },
   },
@@ -109,7 +112,7 @@ export const redactionPolicyTools = [
         scope: args.scope,
         isActive: args.is_active,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return { message: 'Redaction policy updated' };
     },
   },
@@ -141,7 +144,7 @@ export const redactionPolicyTools = [
         payload: args.payload,
         headers: args.headers,
       });
-      if (result.error) return { error: result.error };
+      if (result.error) return api.toolError(result);
       return result.data;
     },
   },

@@ -160,4 +160,10 @@ export const pageInputs = {
 /** Description text for a tool built on pageInputs. */
 export const PAGED_LIST_NOTE = 'Results are paged: 20 per page by default, up to 100 with page_size. Read pagination.total to tell whether more pages remain, and pass page to fetch them.';
 
+/**
+ * How to fix a customer regex the API refuses on save because it can backtrack catastrophically
+ * (filters, inline route filters, schemas, redaction rules, event type schemas, subscription filters).
+ */
+export const REGEX_REWRITE_HINT = 'rewrite it so each piece of text can be matched only one way, e.g. `(a+)+` as `a+` and `(\\w+\\s?)*` as `(\\w+\\s)*\\w*`';
+
 export { z };

@@ -3,8 +3,12 @@
  * Define the types of events that can be sent via outbound webhooks
  */
 
-import { z } from '../lib/zod.js';
+import { z, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
+
+// A refused schema answers 400 "Invalid input" with no code; the reason is in details.fieldErrors.schema.
+const SCHEMA_PATTERN_RULE = 'A `pattern` value or `patternProperties` key in it that can backtrack catastrophically is refused (400 "Invalid input", the reason in details.fieldErrors.schema): ' +
+  REGEX_REWRITE_HINT + '.';
 
 export const eventTypeTools = [
   {
@@ -101,7 +105,7 @@ export const eventTypeTools = [
       display_name: z.string().optional().describe('Human-readable name'),
       description: z.string().optional().describe('Description of when this event is triggered'),
       category: z.string().optional().describe('Category for grouping (e.g., "orders", "users")'),
-      schema: z.string().optional().describe('JSON Schema for payload validation'),
+      schema: z.string().optional().describe('JSON Schema for payload validation. ' + SCHEMA_PATTERN_RULE),
       example_payload: z.string().optional().describe('Example payload as JSON string'),
       documentation_url: z.string().optional().describe('URL to event documentation'),
       is_enabled: z.boolean().optional().describe('Enable the event type (default true)'),
@@ -127,7 +131,7 @@ export const eventTypeTools = [
         isEnabled: args.is_enabled,
       });
       if (result.error) {
-        return { error: result.error };
+        return api.toolError(result);
       }
       return {
         message: 'Event type created successfully',
@@ -145,7 +149,7 @@ export const eventTypeTools = [
       display_name: z.string().optional().describe('New human-readable name'),
       description: z.string().optional().describe('New description'),
       category: z.string().optional().describe('New category (null to remove)'),
-      schema: z.string().optional().describe('New JSON Schema (null to remove)'),
+      schema: z.string().optional().describe('New JSON Schema (null to remove). ' + SCHEMA_PATTERN_RULE),
       example_payload: z.string().optional().describe('New example payload (null to remove)'),
       documentation_url: z.string().optional().describe('New documentation URL (null to remove)'),
       is_enabled: z.boolean().optional().describe('Enable or disable the event type'),
@@ -179,7 +183,7 @@ export const eventTypeTools = [
         isPublic: args.is_public,
       });
       if (result.error) {
-        return { error: result.error };
+        return api.toolError(result);
       }
       return { message: 'Event type updated successfully', eventType: result.data?.data };
     },
