@@ -48,7 +48,7 @@ export const operationalWebhookTools = [
     routes: ['POST /applications/:appId/operational-webhooks'],
     inputSchema: z.object({
       application_id: z.string().describe('The webhook application ID'),
-      url: z.url().describe('URL to notify (HTTPS required, except localhost for development)'),
+      url: z.url().describe('URL to notify (HTTPS on the public internet; localhost and private addresses are refused)'),
       description: z.string().optional(),
       on_message_exhausted: z.boolean().optional().describe('Notify when a message exhausts all delivery attempts (default: true)'),
       on_circuit_breaker_open: z.boolean().optional().describe('Notify when an endpoint\'s circuit breaker opens (default: true)'),
