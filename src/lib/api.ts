@@ -1500,6 +1500,8 @@ export interface Filter {
   description?: string | null;
   conditions?: unknown;
   logic?: 'AND' | 'OR';
+  // false: the filter is off, and routes that use it by filterId forward every event (api 0164).
+  isActive?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -1559,6 +1561,7 @@ export async function updateFilter(
     description?: string | null;
     conditions?: Array<{ field: string; operator: FilterOperator; value?: unknown }>;
     logic?: 'AND' | 'OR';
+    isActive?: boolean;
   }
 ): Promise<ApiResponse<{ success: boolean }>> {
   return request<{ success: boolean }>('PATCH', orgPath(`/filters/${encodeURIComponent(filterId)}`), data);

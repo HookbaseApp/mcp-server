@@ -4,6 +4,7 @@
 
 import { z, MAX_COLLECTION, pageInputs, PAGED_LIST_NOTE, REGEX_REWRITE_HINT } from '../lib/zod.js';
 import * as api from '../lib/api.js';
+import { FILTER_CONDITION_FIELD_DESCRIPTION, FILTER_OFF_NOTE } from './filters.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,7 +20,7 @@ async function resolveSourceId(idOrSlug: string): Promise<{ id: string } | { err
 }
 
 const filterConditionSchema = z.object({
-  field: z.string().describe('JSON path to the field (e.g., "body.event", "headers.x-event-type")'),
+  field: z.string().describe(FILTER_CONDITION_FIELD_DESCRIPTION),
   operator: z.enum(['equals', 'not_equals', 'contains', 'starts_with', 'ends_with', 'exists', 'not_exists', 'greater_than', 'less_than', 'regex'])
     .describe('Comparison operator for the filter condition'),
   value: z.string().optional().describe(
@@ -125,7 +126,7 @@ export const routeTools = [
       name: z.string().describe('Display name for the route'),
       source_id: z.string().describe('Source ID or slug of the source to receive webhooks from'),
       destination_id: z.string().describe('ID of the destination to forward webhooks to'),
-      filter_id: z.string().optional().describe('ID of an existing filter to apply'),
+      filter_id: z.string().optional().describe('ID of an existing filter to apply. ' + FILTER_OFF_NOTE),
       filter_conditions: z.object({
         logic: z.enum(['AND', 'OR']).describe('How to combine conditions'),
         conditions: z.array(filterConditionSchema).max(MAX_COLLECTION).describe('Filter conditions to evaluate'),
@@ -199,7 +200,7 @@ export const routeTools = [
       name: z.string().optional().describe('New display name'),
       source_id: z.string().optional().describe('New source ID or slug'),
       destination_id: z.string().optional().describe('New destination ID'),
-      filter_id: z.string().nullable().optional().describe('Filter ID (set to null to remove)'),
+      filter_id: z.string().nullable().optional().describe('Filter ID (set to null to remove). ' + FILTER_OFF_NOTE),
       transform_id: z.string().nullable().optional().describe('Transform ID (set to null to remove)'),
       priority: z.number().optional().describe('Route priority'),
       is_active: z.boolean().optional().describe('Enable or disable the route'),
