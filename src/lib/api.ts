@@ -1654,19 +1654,35 @@ export async function deleteTransform(transformId: string): Promise<ApiResponse<
   return request<{ success: boolean }>('DELETE', orgPath(`/transforms/${encodeURIComponent(transformId)}`));
 }
 
+/**
+ * POST /transforms/test's reply. A run that fails is a 200 with success false. droppedHeaders lists
+ * the supplied header names (lowercased) the transform didn't get, present only when there were any.
+ */
+export interface TransformTestResult {
+  success: boolean;
+  result?: unknown;
+  contentType?: string;
+  error?: string;
+  code?: string;
+  droppedHeaders?: string[];
+}
+
 export async function testTransform(data: {
   code: string;
   payload: unknown;
   transformType?: TransformType;
   inputFormat?: ContentFormat;
   outputFormat?: ContentFormat;
-}): Promise<ApiResponse<{ success: boolean; output?: unknown; error?: string }>> {
-  return request<{ success: boolean; output?: unknown; error?: string }>('POST', orgPath('/transforms/test'), {
+  headers?: Record<string, string>;
+}): Promise<ApiResponse<TransformTestResult>> {
+  return request<TransformTestResult>('POST', orgPath('/transforms/test'), {
     code: data.code,
     payload: data.payload,
     transformType: data.transformType || 'jsonata',
     inputFormat: data.inputFormat || 'json',
     outputFormat: data.outputFormat || 'json',
+    // Undefined is left out of the JSON, and the API reads a missing headers as {}.
+    headers: data.headers,
   });
 }
 
