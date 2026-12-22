@@ -5,11 +5,14 @@
 import { z } from '../lib/zod.js';
 import * as api from '../lib/api.js';
 
+// Every audit-log route is gated the same way, for every caller (owners, admins and API keys too).
+const BUSINESS_ONLY = 'Audit logs are a Business plan feature: on every other plan this returns 403 FEATURE_DISABLED, whatever the role or key.';
+
 export const auditLogTools = [
   {
     name: 'hookbase_list_audit_logs',
     description:
-      'List org audit log entries with optional filters. Admins/owners always have access; non-admins require the "audit_logs" feature on the plan. Filter by action, entityType, or userId.',
+      'List org audit log entries with optional filters. ' + BUSINESS_ONLY + ' Filter by action, entityType, or userId.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /audit-logs'],
     inputSchema: z.object({
@@ -27,31 +30,34 @@ export const auditLogTools = [
         entityType: args.entity_type,
         userId: args.user_id,
       });
-      if (result.error) return { error: result.error };
+      // With code, so the plan refusal (FEATURE_DISABLED) is machine-readable.
+      if (result.error) return api.toolError(result);
       return result.data;
     },
   },
   {
     name: 'hookbase_list_audit_log_actions',
-    description: 'List the distinct action types present in this org\'s audit log. Useful for discovering filter values.',
+    description: 'List the distinct action types present in this org\'s audit log. Useful for discovering filter values. ' + BUSINESS_ONLY,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /audit-logs/actions'],
     inputSchema: z.object({}).strict(),
     handler: async () => {
       const result = await api.getAuditLogActions();
-      if (result.error) return { error: result.error };
+      // With code, so the plan refusal (FEATURE_DISABLED) is machine-readable.
+      if (result.error) return api.toolError(result);
       return { actions: result.data?.actions };
     },
   },
   {
     name: 'hookbase_list_audit_log_users',
-    description: 'List the distinct users who appear in this org\'s audit log. Useful for discovering user_id filter values.',
+    description: 'List the distinct users who appear in this org\'s audit log. Useful for discovering user_id filter values. ' + BUSINESS_ONLY,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /audit-logs/users'],
     inputSchema: z.object({}).strict(),
     handler: async () => {
       const result = await api.getAuditLogUsers();
-      if (result.error) return { error: result.error };
+      // With code, so the plan refusal (FEATURE_DISABLED) is machine-readable.
+      if (result.error) return api.toolError(result);
       return { users: result.data?.users };
     },
   },

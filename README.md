@@ -347,6 +347,7 @@ Meta-webhooks, scoped to an application, that notify you of delivery-health even
 - `hookbase_delete_api_key` - Revoke an API key
 
 #### Audit Logs
+Business plan only: on every other plan these return 403 `FEATURE_DISABLED`, whatever the role or key.
 - `hookbase_list_audit_logs` - Query org audit log entries with filters
 - `hookbase_list_audit_log_actions` - List distinct action types in audit log
 - `hookbase_list_audit_log_users` - List distinct users in audit log
