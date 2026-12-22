@@ -237,7 +237,7 @@ These define the filters, transforms, and schemas you attach to routes via `filt
 - `hookbase_list_filters` - List filter definitions
 - `hookbase_get_filter` - Get a filter with conditions
 - `hookbase_create_filter` - Create a reusable filter
-- `hookbase_update_filter` - Update name / conditions / logic
+- `hookbase_update_filter` - Update name / conditions / logic, or turn the filter off and on with `is_active` (while it is off, routes that use it by filter id forward every event)
 - `hookbase_delete_filter` - Delete a filter
 
 #### Transforms
@@ -246,7 +246,7 @@ These define the filters, transforms, and schemas you attach to routes via `filt
 - `hookbase_create_transform` - Create a transform (server-side validated)
 - `hookbase_update_transform` - Update a transform
 - `hookbase_delete_transform` - Delete a transform
-- `hookbase_test_transform` - Run a transform against a sample payload
+- `hookbase_test_transform` - Run a transform against a sample payload, optionally with request `headers` (only `content-type`, `user-agent`, `x-github-event`, `x-gitlab-event`, `stripe-signature` and `x-hookbase-hop` reach the transform; the rest are listed in `droppedHeaders`)
 
 #### Schemas
 - `hookbase_list_schemas` - List JSON Schema definitions
