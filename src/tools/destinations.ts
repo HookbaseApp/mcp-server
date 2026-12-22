@@ -11,13 +11,14 @@ import { DESTINATION_PURPOSES, DESTINATION_TYPES, type DestinationPurpose, type 
 // 'concurrency', and queueLimit is optional in both. The refine()s live on this nested object (not
 // on the top-level tool input schema) so the top level stays a plain ZodObject — server.ts reads
 // `inputSchema.shape` directly, which only exists on ZodObject, not on the ZodEffects a top-level
-// refine() would produce.
+// refine() would produce. Every number is a whole number: the API stores them in INTEGER columns and
+// refuses a fraction (400).
 const throttleInputSchema = z.object({
   mode: z.enum(['off', 'rate', 'concurrency']).default('off').describe('Throttle mode: "off" (no throttling), "rate" (max requests per time unit), or "concurrency" (max concurrent in-flight requests). Requires a paid plan when not "off".'),
-  rateLimit: z.number().min(1).max(100000).nullable().optional().describe('Max requests per rateUnit. Required when mode is "rate".'),
+  rateLimit: z.number().int().min(1).max(100000).nullable().optional().describe('Max requests per rateUnit, a whole number from 1 to 100000. Required when mode is "rate".'),
   rateUnit: z.enum(['second', 'minute', 'hour']).nullable().optional().describe('Time unit for rateLimit. Required when mode is "rate".'),
-  maxConcurrency: z.number().min(1).max(1000).nullable().optional().describe('Max concurrent in-flight requests. Required when mode is "concurrency".'),
-  queueLimit: z.number().min(1).max(100000).nullable().optional().describe('Optional max number of requests queued while waiting for throttle capacity to free up (either mode).'),
+  maxConcurrency: z.number().int().min(1).max(1000).nullable().optional().describe('Max concurrent in-flight requests, a whole number from 1 to 1000. Required when mode is "concurrency".'),
+  queueLimit: z.number().int().min(1).max(100000).nullable().optional().describe('Optional max number of requests queued while waiting for throttle capacity to free up (either mode), a whole number from 1 to 100000.'),
 })
   .refine((data) => data.mode !== 'rate' || (data.rateLimit != null && data.rateUnit != null),
     { message: 'rateLimit and rateUnit are required when throttle.mode is "rate"' })
@@ -25,6 +26,17 @@ const throttleInputSchema = z.object({
     { message: 'maxConcurrency is required when throttle.mode is "concurrency"' })
   .optional()
   .describe('Throttle configuration for outbound delivery rate limiting (requires a paid plan for modes other than "off").');
+
+// batchSize and batchWindowSeconds are validated and stored (api routes/destinations.ts) but don't
+// change batching: the warehouse queue's own batch settings decide a storage destination's files, and
+// a queue destination publishes one message per delivery (www docs receive/api/destinations.mdx).
+const BATCHING_NOTE = 'Accepted and stored, but it doesn\'t change batching: a storage destination (s3, r2, gcs, azure_blob) writes files of '
+  + 'at most 24 events and waits at most 30 seconds to fill a batch, and a queue destination sends one message per delivery.';
+const BATCH_SIZE_DESCRIPTION = 'A whole number from 1 to 1000. ' + BATCHING_NOTE;
+const BATCH_WINDOW_DESCRIPTION = 'A whole number of seconds from 0 to 300. ' + BATCHING_NOTE;
+
+// Request timeout, as the API bounds it (timeoutMs int 1000-60000).
+const timeoutMsSchema = z.number().int().min(1000).max(60000).optional();
 
 const CONFIG_DESCRIPTION = 'Configuration object for non-http types; its shape depends on type. '
   + 'Queues: sqs {queueUrl, region, accessKeyId, secretAccessKey, messageGroupId?}; '
@@ -157,7 +169,7 @@ export const destinationTools = [
       headers: boundedRecord(z.string()).optional().describe('Custom headers to include in requests (only for http type)'),
       auth_type: z.enum(['none', 'basic', 'bearer', 'api_key', 'custom_header']).optional().describe('Authentication type (default: none, only for http type)'),
       auth_config: boundedRecord(z.string()).optional().describe('Auth configuration (username/password for basic, token for bearer, etc.)'),
-      timeout_ms: z.number().optional().describe('Request timeout in milliseconds (default: 30000)'),
+      timeout_ms: timeoutMsSchema.describe('Request timeout in milliseconds, a whole number from 1000 to 60000 (default: 30000)'),
       throttle: throttleInputSchema,
       config: z.record(z.string(), z.any()).optional().describe(CONFIG_DESCRIPTION),
       field_mapping: z.array(z.object({
@@ -167,8 +179,8 @@ export const destinationTools = [
         default: z.string().optional().describe('Default value if source field is missing'),
       })).max(MAX_COLLECTION).optional().describe('Field mappings for warehouse destinations'),
       use_static_ip: z.boolean().optional().describe('Enable static IP delivery (Pro and Business plans)'),
-      batch_size: z.number().optional().describe('Number of events to accumulate before flushing to warehouse (warehouse destinations only)'),
-      batch_window_seconds: z.number().optional().describe('Max seconds to wait before flushing a batch to warehouse (warehouse destinations only)'),
+      batch_size: z.number().int().min(1).max(1000).optional().describe(BATCH_SIZE_DESCRIPTION),
+      batch_window_seconds: z.number().int().min(0).max(300).optional().describe(BATCH_WINDOW_DESCRIPTION),
       purpose: z.enum(DESTINATION_PURPOSES).optional().describe(PURPOSE_DESCRIPTION),
     }).strict(),
     handler: async (args: {
@@ -253,7 +265,7 @@ export const destinationTools = [
       headers: boundedRecord(z.string()).optional().describe('Custom headers'),
       auth_type: z.enum(['none', 'basic', 'bearer', 'api_key', 'custom_header']).optional().describe('Authentication type'),
       auth_config: boundedRecord(z.string()).optional().describe('Auth configuration'),
-      timeout_ms: z.number().optional().describe('Request timeout in milliseconds'),
+      timeout_ms: timeoutMsSchema.describe('Request timeout in milliseconds, a whole number from 1000 to 60000'),
       throttle: throttleInputSchema,
       is_active: z.boolean().optional().describe('Enable or disable the destination'),
       config: z.record(z.string(), z.any()).optional().describe('Type-specific configuration, replacing the stored one. See hookbase_create_destination for each type\'s shape. A credential sent back masked ("••••…", as hookbase_get_destination returns it) keeps its stored value.'),
@@ -264,8 +276,8 @@ export const destinationTools = [
         default: z.string().optional().describe('Default value if source field is missing'),
       })).max(MAX_COLLECTION).optional().describe('Field mappings for warehouse destinations'),
       use_static_ip: z.boolean().optional().describe('Enable static IP delivery (Pro and Business plans)'),
-      batch_size: z.number().optional().describe('Number of events to accumulate before flushing to warehouse (warehouse destinations only)'),
-      batch_window_seconds: z.number().optional().describe('Max seconds to wait before flushing a batch to warehouse (warehouse destinations only)'),
+      batch_size: z.number().int().min(1).max(1000).optional().describe(BATCH_SIZE_DESCRIPTION),
+      batch_window_seconds: z.number().int().min(0).max(300).optional().describe(BATCH_WINDOW_DESCRIPTION),
     }).strict(),
     handler: async (args: {
       destination_id: string;
