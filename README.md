@@ -261,7 +261,7 @@ These define the filters, transforms, and schemas you attach to routes via `filt
 #### Alert Rules
 - `hookbase_list_alert_rules` - List alert rules
 - `hookbase_get_alert_rule` - Get an alert rule
-- `hookbase_create_alert_rule` - Create a rule (silence / failure rate / latency / volume / anomaly / schema drift)
+- `hookbase_create_alert_rule` - Create a rule (silence / failure rate / latency / volume / anomaly / schema drift / provider change)
 - `hookbase_update_alert_rule` - Update a rule
 - `hookbase_delete_alert_rule` - Delete a rule
 - `hookbase_test_alert_rule` - Fire a test notification through all attached channels

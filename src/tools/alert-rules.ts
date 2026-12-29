@@ -13,12 +13,13 @@ const triggerTypeEnum = z.enum([
   'volume_drop',
   'anomaly_volume',
   'schema_drift',
+  'provider_change',
 ]);
 
 export const alertRuleTools = [
   {
     name: 'hookbase_list_alert_rules',
-    description: 'List configured alert rules. Each rule pairs a trigger condition (failure rate, source silence, latency, volume anomalies, schema drift) with one or more notification channels.',
+    description: 'List configured alert rules. Each rule pairs a trigger condition (failure rate, source silence, latency, volume anomalies, schema drift, provider changes) with one or more notification channels.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /alert-rules'],
     inputSchema: z.object({}).strict(),
@@ -53,6 +54,9 @@ export const alertRuleTools = [
       '- volume_drop: { type, sourceId?, minEvents, windowMinutes }\n' +
       '- anomaly_volume: { type, sourceId, direction?, zThreshold?, windowMinutes?, minBaselineSamples? } (Pro+ only)\n' +
       '- schema_drift: { type, sourceId, alertOn? } (Pro+ only)\n' +
+      '- provider_change: { type, providers?, minSeverity? }. Fires when Hookbase publishes a notice about a change one of these providers made. ' +
+      'providers is "used" (default: the providers this org has sources for) or 1-50 catalog provider ids (see hookbase_list_providers). ' +
+      'minSeverity is "info", "action_required" (default) or "breaking". Only notices published after the rule was created are sent.\n' +
       'The "type" field inside trigger_config must equal trigger_type.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     routes: ['POST /alert-rules'],

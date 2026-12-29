@@ -1356,7 +1356,8 @@ export type AlertTriggerType =
   | 'volume_spike'
   | 'volume_drop'
   | 'anomaly_volume'
-  | 'schema_drift';
+  | 'schema_drift'
+  | 'provider_change';
 
 export interface AlertRule {
   id: string;
