@@ -72,3 +72,45 @@ jobs:
 
       - name: Publish to npm
         run: npm publish --access public --provenance
+
+  # www.hookbase.app generates its MCP tools reference and tool count from the newest npm release
+  # on every build (frontend-next scripts/generate-mcp-tools-doc.mjs --sync). Once npm serves this
+  # release, this fires the www Worker's Workers Builds Deploy Hook so the site shows it within
+  # minutes. The hook URL is the WWW_DEPLOY_HOOK_URL Actions secret; without it this does nothing
+  # and the site picks the release up at its next build. A failure here only warns: the package
+  # is already published.
+  rebuild-www:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    needs: npm-publish
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Wait for npm to serve the release, then rebuild www
+        env:
+          DEPLOY_HOOK: ${{ secrets.WWW_DEPLOY_HOOK_URL }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::WWW_DEPLOY_HOOK_URL is not set, so www picks up $version at its next build"
+            exit 0
+          fi
+          # npm can take several minutes to list a new version as latest. The www build asks the
+          # same endpoint, so wait for it (up to 20 minutes) before rebuilding.
+          latest=""
+          for _ in $(seq 1 60); do
+            latest=$(node -e 'fetch("https://registry.npmjs.org/@hookbase%2Fmcp-server/latest", { signal: AbortSignal.timeout(10000) }).then((r) => r.json()).then((j) => console.log(j.version ?? "")).catch(() => {})')
+            [ "$latest" = "$version" ] && break
+            sleep 20
+          done
+          if [ "$latest" != "$version" ]; then
+            echo "::warning::npm still lists ${latest:-nothing} as latest, not $version; rebuilding www anyway"
+          fi
+          if curl -fsS --max-time 30 -X POST "$DEPLOY_HOOK" -o /dev/null; then
+            echo "Triggered a www build for @hookbase/mcp-server $version"
+          else
+            echo "::warning::The www Deploy Hook failed; www picks up $version at its next build"
+          fi
