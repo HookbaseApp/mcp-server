@@ -59,7 +59,7 @@ export const redactionPolicyTools = [
   {
     name: 'hookbase_create_redaction_policy',
     description:
-      'Create a redaction policy (admin or owner; requires the "redaction_policies" feature). Each rule has a `match` (type: path | field_name | regex_value | header, value) and `action` (type: redact | mask | hash | remove, optional keepLastN for mask). Pass source_id to scope to one source, omit/null for org-wide. scope controls when rules apply: "storage" (before R2 write), "delivery" (before forwarding), or "both" (default).',
+      'Create a redaction policy (admin or owner; requires the "redaction_policies" feature). Each rule has a `match` (type: path | field_name | regex_value | header, value) and `action` (type: redact | mask | hash | remove, optional keepLastN for mask). Pass source_id to scope to one source, omit/null for org-wide. scope controls when rules apply: "storage" (before the event is stored), "delivery" (before forwarding), or "both" (default).',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     routes: ['POST /redaction-policies'],
     inputSchema: z.object({
