@@ -52,7 +52,7 @@ export const binTools = [
   },
   {
     name: 'hookbase_get_bin_event',
-    description: 'Get a single bin event with full headers and body. Body is fetched from R2 if it was offloaded.',
+    description: 'Get a single bin event with full headers and body. Large bodies stored separately are fetched and included.',
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     routes: ['GET /api/bin/:binId/events/:eventId'],
     inputSchema: z.object({

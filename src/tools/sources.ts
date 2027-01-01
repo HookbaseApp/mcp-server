@@ -68,7 +68,7 @@ const VERIFICATION_HEADER_DESC =
   'Only for verification_method "header", which requires it: the request header the sender puts the ' +
   'token in, e.g. "X-Webhook-Token". At most 100 characters; matched case-insensitively and stored ' +
   'lowercase. Sending it with any other method is a 400. Headers Hookbase stores with events or that ' +
-  'HTTP or Cloudflare set are refused with a 400 (e.g. Content-Type, User-Agent, Host, Idempotency-Key, ' +
+  'HTTP or the edge network set are refused with a 400 (e.g. Content-Type, User-Agent, Host, Idempotency-Key, ' +
   'webhook-id, X-GitHub-Event, and any name starting with cf-, x-forwarded-, x-hookbase- or content-); ' +
   'a custom X-... name is safe.';
 
